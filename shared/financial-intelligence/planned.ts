@@ -39,8 +39,8 @@ export function plannedFromSnapshot(snapshot: CapturedFinancialSnapshotV1, endDa
   const warnings = new Set<string>();
   // Data outside this range may contain earlier obligations, so do not describe this as a complete forecast.
   warnings.add('Pendências anteriores e horários do mesmo dia precisam de conferência.');
+  if (snapshot.sources.investments.length) warnings.add('Aportes e resgates de investimentos não estão incluídos nesta estimativa.');
   if (snapshot.sources.legacyPaymentStatuses.some(row => row.paid === true)) warnings.add('Marcações antigas de pagamento não confirmam data nem conta e precisam de conferência.');
-  if (snapshot.sources.expenses.some(row => row.paymentType === 'Cartão de Crédito') || snapshot.sources.statements.length) warnings.add('Faturas de cartão ainda não foram incluídas nesta previsão.');
   const overrides = new Map<string, Centavos>();
   for (const row of snapshot.sources.incomeOverrides) {
     const id = text(row, 'incomeId'), month = text(row, 'month');
@@ -84,6 +84,66 @@ export function plannedFromSnapshot(snapshot: CapturedFinancialSnapshotV1, endDa
           date:monthDate(month,start.day),accountId:typeof row.plannedAccountId === 'string' ? row.plannedAccountId : null,amount:value });
       }
     } catch { warnings.add('Há despesas com dados incompletos ou frequência ainda não suportada.'); }
+  }
+  const cards = new Map(snapshot.sources.cards.map(card => [String(card.id), card]));
+  const statementTotals = new Map<string, { cardId: string; month: number; value: number }>();
+  const localPurchaseDate = (value: string): string => {
+    const time = new Date(value);
+    if (!Number.isFinite(time.getTime())) throw new Error('Data de compra inválida.');
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Sao_Paulo', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(time);
+    const part = (kind: string) => parts.find(item => item.type === kind)?.value;
+    return `${part('year')}-${part('month')}-${part('day')}`;
+  };
+  for (const row of snapshot.sources.expenses) {
+    if (row.paymentType !== 'Cartão de Crédito') continue;
+    try {
+      const cardId = text(row,'cardId'), card = cards.get(cardId);
+      if (!card || typeof card.closingDay !== 'number' || !Number.isInteger(card.closingDay) || card.closingDay < 1 || card.closingDay > 31) throw new Error('Fechamento desconhecido.');
+      const start = dateParts(text(row,'startDate'));
+      const purchase = dateParts(typeof row.purchaseAt === 'string' ? localPurchaseDate(row.purchaseAt) : text(row,'startDate'));
+      const duration = row.durationInMonths;
+      if (typeof duration !== 'number' || !Number.isSafeInteger(duration) || duration < 1) throw new Error('Duração inválida.');
+      if (!['Monthly','One-time','Annually','Yearly'].includes(text(row,'frequency'))) throw new Error('Frequência desconhecida.');
+      const standard = amount(row.value), total = row.installmentTotal === null ? null : amount(row.installmentTotal);
+      for (let month = first - 2; month <= last; month++) {
+        const occurrence = month - purchase.index, installment = month - start.index;
+        if (occurrence < 0 || occurrence >= duration) continue;
+        if ((row.frequency === 'Annually' || row.frequency === 'Yearly') && occurrence % 12 !== 0) continue;
+        if (row.frequency === 'One-time' && occurrence !== 0) continue;
+        if (installment < 0 || installment >= duration) { warnings.add('Há compras de cartão com datas inconsistentes que precisam de revisão.'); continue; }
+        const chargeDate = monthDate(month,purchase.day), closingDate = monthDate(month,card.closingDay);
+        const closingMonth = month + (chargeDate >= closingDate ? 1 : 0);
+        const value = total === null ? standard : Math.floor(total / duration) + (installment < total % duration ? 1 : 0);
+        const id = `${cardId}:${monthAt(closingMonth)}`, previous = statementTotals.get(id)?.value ?? 0;
+        if (!Number.isSafeInteger(previous + value)) throw new Error('Fatura fora do limite seguro.');
+        statementTotals.set(id,{cardId,month:closingMonth,value:previous + value});
+      }
+    } catch { warnings.add('Há compras de cartão com dados ou fechamento incompletos, não incluídas na previsão.'); }
+  }
+  for (const statement of snapshot.sources.statements) {
+    try {
+      const cardId = text(statement,'cardId'), month = monthIndex(text(statement,'month'));
+      if (month < first - 1 || month > last || statement.bankTotal === null) continue;
+      const bankTotal = typeof statement.bankTotal === 'string' ? parseCentavos(statement.bankTotal) : null;
+      if (bankTotal === null || bankTotal < 0 || !cards.has(cardId)) throw new Error('Fatura inválida.');
+      const id = `${cardId}:${monthAt(month)}`, calculated = statementTotals.get(id)?.value ?? 0;
+      if (bankTotal !== calculated) warnings.add('Há diferença entre valor informado pelo banco e compras registradas; foi usado o valor do banco.');
+      statementTotals.set(id,{cardId,month,value:bankTotal});
+    } catch { warnings.add('Há faturas com dados incompletos que precisam de conferência.'); }
+  }
+  for (const { cardId, month, value } of statementTotals.values()) {
+    if (value <= 0) continue;
+    const card = cards.get(cardId);
+    if (!card || typeof card.closingDay !== 'number' || typeof card.dueDay !== 'number' || !Number.isInteger(card.dueDay) || card.dueDay < 1 || card.dueDay > 31) {
+      warnings.add('Há faturas sem vencimento configurado, não incluídas na previsão.'); continue;
+    }
+    const closingDate = monthDate(month,card.closingDay);
+    let dueDate = monthDate(month,card.dueDay);
+    if (dueDate <= closingDate) dueDate = monthDate(month + 1,card.dueDay);
+    const sourceMonth = monthAt(month);
+    items.push({ id:`statement:${cardId}:${sourceMonth}`,kind:'statement_due',sourceId:cardId,sourceMonth,
+      date:dueDate,accountId:null,amount:value as Centavos });
+    warnings.add('O vencimento da fatura é estimado pelo dia cadastrado; a conta de pagamento não está definida.');
   }
   return { status:'partial', items, reason:[...warnings].join(' ') };
 }

@@ -1,3 +1,4 @@
+import { CashForecastCard } from "../../components/CashForecastCard";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { View, Text, ScrollView, Pressable, ActivityIndicator, useWindowDimensions } from "react-native";
 import dayjs from "dayjs";
@@ -215,6 +216,8 @@ export default function DashboardScreen() {
     <View className="flex-1 bg-white dark:bg-slate-900">
       <ScrollView contentContainerClassName="gap-4 p-4 pb-28" keyboardShouldPersistTaps="handled">
         <ScreenHeader title="Visão geral" subtitle="Acompanhe a saúde das suas finanças" icon="pie-chart" />
+
+        <CashForecastCard />
 
         <Card><CardHeader><CardTitle>Saldo conjunto registrado</CardTitle></CardHeader><CardContent>
           <Text className="text-cardForeground dark:text-cardForegroundDark">{accountError ? "Não foi possível carregar o saldo." : accountBalances === null ? "Carregando..." : accountBalances.length === 0 ? "Nenhuma conta cadastrada." : accountTotal === null ? "Total indisponível" : currency(accountTotal)}</Text>

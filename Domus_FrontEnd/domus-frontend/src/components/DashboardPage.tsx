@@ -1,3 +1,4 @@
+import { CashForecastCard } from "./CashForecastCard";
 // src/components/DashboardPage.tsx
 import {
   Card,
@@ -331,6 +332,8 @@ export function DashboardPage() {
           Dashboard Financeiro
         </h1>
       </div>
+
+      <CashForecastCard />
 
       <Card><CardHeader><CardTitle>Saldo conjunto registrado</CardTitle></CardHeader><CardContent>
         <p>{accountError ? "Não foi possível carregar o saldo." : accountBalances === null ? "Carregando..." : accountBalances.length === 0 ? "Nenhuma conta cadastrada." : accountTotal === null ? "Total indisponível" : accountTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</p>
