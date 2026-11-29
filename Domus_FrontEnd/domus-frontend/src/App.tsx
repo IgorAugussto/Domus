@@ -1,3 +1,4 @@
+import { IntelligencePage } from "./components/IntelligencePage";
 // src/App.tsx
 import { Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
@@ -27,6 +28,7 @@ export default function App() {
 
         {/* ROTAS PROTEGIDAS COM NAVEGAÇÃO */}
         <Route element={<PrivateLayout />}>
+          <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/accounts" element={<FinancialAccountsPage />} />
           <Route path="/movements" element={<CashMovementsPage />} />

@@ -65,6 +65,7 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <Ionicons name="menu" size={22} color={color} />,
         }}
       />
+      <Tabs.Screen name="intelligence" options={{ href: null }} />
       <Tabs.Screen name="accounts" options={{ href: null }} />
       <Tabs.Screen name="cash-movements" options={{ href: null }} />
       <Tabs.Screen

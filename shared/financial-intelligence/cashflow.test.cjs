@@ -73,3 +73,17 @@ test('dados parciais não são apresentados como projeção completa', () => {
   assert.equal(result.status,'partial');
   assert.deepEqual(result.warnings,['Faltam faturas.']);
 });
+
+test('cenário de estresse altera somente saldos pendentes, não movimentações efetivas', () => {
+  const input=defaults();
+  input.planned=complete([item('i','income_expected','salario','200.00','2026-11-10'),item('e','expense_due','conta','100.00','2026-11-12')]);
+  input.actualMovements=complete([
+    {id:'i1',kind:'income_received',accountId:'a',amount:money('100.00'),date:'2026-11-01',sourceId:'salario',sourceMonth:'2026-11-01'},
+    {id:'e1',kind:'expense_paid',accountId:'a',amount:money('40.00'),date:'2026-11-01',sourceId:'conta',sourceMonth:'2026-11-01'}
+  ]);
+  const result=projectCashFlow({...input,stress:{incomeReductionPercent:50,expenseIncreasePercent:50}});
+  assert.equal(result.initialBalance,90000);
+  assert.deepEqual(result.entries.map(x=>x.remaining),[5000,9000]);
+  assert.equal(result.projectedBalance,86000);
+  assert.throws(()=>projectCashFlow({...input,stress:{incomeReductionPercent:101,expenseIncreasePercent:0}}),/Percentual/);
+});

@@ -10,7 +10,7 @@ O cálculo compartilhado `projectCashFlow` recebe saldos atuais, obrigações e 
 
 O gerador cobre receitas únicas ou mensais com ajuste por competência, despesas únicas, mensais ou anuais e faturas de cartão, com distribuição dos centavos nas parcelas. Compras no dia do fechamento vão para a fatura seguinte; vencimento em dia igual ou anterior ao fechamento é estimado no mês seguinte. Quando há valor informado pelo banco, ele é usado no lugar da soma das compras e diferenças são sinalizadas. A função considera o dia cadastrado da receita como estimativa e informa quando a conta de recebimento ou pagamento da fatura é desconhecida. A lista é parcial porque não contempla pendências antigas de forma completa; marcações antigas não são tratadas como pagamentos efetivos.
 
-O saldo projetado é uma estimativa parcial, não uma garantia: data e conta podem estar ausentes, valores vencidos são excluídos e identificados, e aportes e resgates não são projetados. Ainda faltam o cenário de estresse, indicadores adicionais e teste em dispositivo Android e Electron. Não houve modificação de banco ou de dados nesta etapa.
+O saldo projetado é uma estimativa parcial, não uma garantia: data e conta podem estar ausentes, valores vencidos são excluídos e identificados, e aportes e resgates não são projetados. O dashboard permite testar uma redução de receitas e um aumento das saídas pendentes, informados pelo usuário; isso é uma hipótese, não uma probabilidade. Ainda faltam indicadores adicionais e teste em dispositivo Android e Electron. Não houve modificação de banco ou de dados nesta etapa.
 
 Para testar em ambiente local a partir da raiz, com as dependências web instaladas:
 

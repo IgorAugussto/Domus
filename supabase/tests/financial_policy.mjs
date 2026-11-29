@@ -1,0 +1,42 @@
+// PGlite isolado com dados fictícios; não executar em produção.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+const { PGlite } = await import(pathToFileURL(process.env.PGLITE_MODULE).href);
+const db = new PGlite();
+try {
+ await db.exec(`create role authenticated; create role anon;
+ create table public.users(id bigint primary key); insert into public.users values(1),(2);
+ create table public.financial_accounts(id bigint primary key,user_id bigint,opening_balance numeric);
+ create table public.financial_account_adjustments(account_id bigint,delta numeric);
+ create table public.financial_cash_movements(account_id bigint,user_id bigint,signed_amount numeric);
+ insert into public.financial_accounts values(1,1,1000),(2,2,500);
+ create function public.current_domus_user_id() returns bigint language sql stable as $$ select nullif(current_setting('test.owner',true),'')::bigint $$;
+ create function public.ensure_current_domus_user() returns bigint language plpgsql stable as $$ begin if public.current_domus_user_id() is null then raise exception 'Autenticação obrigatória'; end if; return public.current_domus_user_id(); end $$;
+ grant execute on function public.current_domus_user_id() to authenticated;`);
+ await db.exec(await readFile('supabase/migrations/20261129100000_v2_financial_policy.sql','utf8'));
+ await db.exec("set role authenticated; select set_config('test.owner','1',false)");
+ await db.query("select public.domus_save_financial_policy('percent',10,200,1500,6,false)");
+ const initial=(await db.query('select public.domus_financial_policy_snapshot() as result')).rows[0].result;
+ assert.equal(initial.policy.essentialMonthlyExpenses,'1500.00');
+ assert.equal(initial.policy.reserveInUse,false);
+ await assert.rejects(()=>db.query("select public.domus_save_financial_policy('percent',101,0,1500,6,false)"),/inválidas/);
+ const goal=(await db.query("select public.domus_save_financial_goal(null,'Carro',5000,null,'flexible',false) as id")).rows[0].id;
+ await db.query("select public.domus_set_financial_allocation(1,'reserve',null,600)");
+ await db.query("select public.domus_set_financial_allocation(1,'goal',$1,400)",[goal]);
+ const full=(await db.query('select public.domus_financial_policy_snapshot() as result')).rows[0].result;
+ assert.equal(full.allocations.length,2); assert.equal(full.goals[0].id,String(goal));
+ await assert.rejects(()=>db.query("select public.domus_set_financial_allocation(1,'goal',$1,401)",[goal]),/excede/);
+ await assert.rejects(()=>db.query("select public.domus_save_financial_goal($1,'Carro',5000,null,'flexible',true)",[goal]),/Libere/);
+ await db.query("select public.domus_set_financial_allocation(1,'goal',$1,0)",[goal]);
+ await db.query("select public.domus_save_financial_goal($1,'Carro',5000,null,'flexible',true)",[goal]);
+ await assert.rejects(()=>db.query("select public.domus_set_financial_allocation(1,'goal',$1,10)",[goal]),/Meta não encontrada/);
+ await assert.rejects(()=>db.query("select public.domus_set_financial_allocation(2,'reserve',null,1)"),/Conta não encontrada/);
+ await db.exec("select set_config('test.owner','2',false)");
+ assert.equal((await db.query('select * from public.financial_allocations')).rows.length,0);
+ assert.equal((await db.query('select public.domus_financial_policy_snapshot() as result')).rows[0].result.goals.length,0);
+ await assert.rejects(()=>db.query("select public.domus_save_financial_goal($1,'Outra',10,null,'flexible',false)",[goal]),/Meta não encontrada/);
+ await db.exec('reset role; set role anon');
+ await assert.rejects(()=>db.query("select public.domus_save_financial_policy(null,null,null,null,null,false)"),/permission denied/);
+ console.log('OK: isolamento, preferências, metas e proteção contra dupla alocação');
+} finally { await db.close(); }

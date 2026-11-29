@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { ArrowLeftRight, BarChart3, BellRing, ChevronsLeft, ChevronsRight, CreditCard, DollarSign, FileText, Home, IdCard, LayoutDashboard, LogOut, Menu, Moon, Sun, TrendingUp, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, BarChart3, BellRing, ChevronsLeft, ChevronsRight, CreditCard, DollarSign, FileText, Home, IdCard, LayoutDashboard, LogOut, Menu, Moon, Sun, TrendingUp, Wallet, X, Target } from "lucide-react";
 import { useTheme } from "../hooks/useTheme";
 
-type Page = "dashboard" | "accounts" | "income" | "expenses" | "investments" | "payments" | "cards" | "statements" | "review" | "movements";
+type Page = "dashboard" | "accounts" | "income" | "expenses" | "investments" | "payments" | "cards" | "statements" | "review" | "movements" | "intelligence";
 interface NavigationProps {
   onPageChange: (page: Page) => void;
   onLogout: () => void;
@@ -15,6 +15,7 @@ const sections: { title: string; pages: { id: Page; label: string; icon: typeof 
   { title: "Visão geral", pages: [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "accounts", label: "Contas e saldos", icon: Wallet },
+    { id: "intelligence", label: "Planejamento", icon: Target },
     { id: "movements", label: "Movimentações", icon: ArrowLeftRight },
   ] },
   { title: "Finanças", pages: [

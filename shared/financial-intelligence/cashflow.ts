@@ -54,8 +54,10 @@ export function projectCashFlow(input: {
   planned: DataSet<PlannedCashItem>;
   actualMovements: DataSet<FinancialEvent>;
   includeExpectedIncome: boolean;
+  stress?: { incomeReductionPercent: number; expenseIncreasePercent: number };
 }): CashProjection | null {
   if (!validDate(input.referenceDate) || !validDate(input.endDate) || input.endDate < input.referenceDate) throw new Error('Período de projeção inválido.');
+  if (input.stress && (![input.stress.incomeReductionPercent, input.stress.expenseIncreasePercent].every(value => Number.isInteger(value) && value >= 0 && value <= 100))) throw new Error('Percentual de estresse inválido.');
   if (input.accounts.status === 'unavailable' || input.accounts.items.length === 0 || input.planned.status === 'unavailable' || input.actualMovements.status === 'unavailable') return null;
   const warnings = new Set<string>();
   if (input.accounts.status === 'partial') addWarning(warnings, input.accounts.reason);
@@ -95,8 +97,15 @@ export function projectCashFlow(input: {
     if (!input.includeExpectedIncome && item.kind === 'income_expected') continue;
     const alreadySettled = settled.get(group) ?? 0;
     if (alreadySettled > item.amount) addWarning(warnings, 'Há recebimentos ou pagamentos acima do valor previsto.');
-    const remaining = Math.max(0, item.amount - alreadySettled) as Centavos;
+    let remaining = Math.max(0, item.amount - alreadySettled) as Centavos;
     if (!remaining) continue;
+    if (input.stress) {
+      const percent = item.kind === 'income_expected' ? 100 - input.stress.incomeReductionPercent : 100 + input.stress.expenseIncreasePercent;
+      const scaled = Math.floor(remaining / 100) * percent + Math.round((remaining % 100) * percent / 100);
+      if (!Number.isSafeInteger(scaled)) throw new Error('Valor fora do limite seguro de cálculo.');
+      remaining = scaled as Centavos;
+      if (!remaining) continue;
+    }
     if (!item.date) { addWarning(warnings, 'Há valores pendentes sem data prevista, não incluídos no saldo projetado.'); continue; }
     if (item.date < input.referenceDate) { addWarning(warnings, 'Há valores pendentes vencidos ou atrasados, não incluídos no saldo projetado.'); continue; }
     if (item.date > input.endDate) continue;
