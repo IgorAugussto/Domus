@@ -13,6 +13,8 @@ PGLITE_MODULE=/tmp/domus-phase-b/node_modules/@electric-sql/pglite/dist/index.js
 PGLITE_MODULE=/tmp/domus-phase-b/node_modules/@electric-sql/pglite/dist/index.js node supabase/tests/financial_accounts.mjs
 node supabase/tests/financial_accounts_ui.mjs
 PGLITE_MODULE=/tmp/domus-phase-b/node_modules/@electric-sql/pglite/dist/index.js node supabase/tests/cash_movements.mjs
+./Domus_FrontEnd/domus-frontend/node_modules/.bin/tsc shared/financial-intelligence/index.ts --target es2020 --module commonjs --strict --outDir /tmp/domus-phase-e-test
+PGLITE_MODULE=/tmp/domus-phase-b/node_modules/@electric-sql/pglite/dist/index.js DOMUS_FINANCIAL_TEST_MODULE=/tmp/domus-phase-e-test/index.js node supabase/tests/financial_snapshot.mjs
 ```
 
 Os testes cobrem ciclos e parcelas, resumo mensal, distribuição diária, contas, ajustes e movimentações. A preparação de autenticação e tabelas usa substitutos mínimos, não credenciais nem dados reais.

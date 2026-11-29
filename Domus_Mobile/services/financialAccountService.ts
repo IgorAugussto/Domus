@@ -1,4 +1,4 @@
-import { parseCentavos, sumCentavos } from "../../shared/financial-intelligence";
+import { loadFinancialSnapshot, parseCentavos, sumCentavos } from "../../shared/financial-intelligence";
 import { supabase } from "../lib/supabase";
 
 export interface FinancialAccount {
@@ -31,6 +31,7 @@ export function balanceTotal(accounts: FinancialAccount[]): number | null {
 }
 
 export const financialAccountService = {
+  snapshot: () => loadFinancialSnapshot(() => supabase.rpc("domus_financial_snapshot_v1")),
   async list(): Promise<FinancialAccount[]> {
     const { data, error } = await supabase.rpc("domus_financial_account_balances");
     if (error) throw error;
