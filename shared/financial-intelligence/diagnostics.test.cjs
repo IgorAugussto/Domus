@@ -148,3 +148,24 @@ test("reserva protegida e metas são subtraídas uma vez e usuário pode usar re
   plan.policy.reserveInUse = true;
   assert.equal(protectedFundsImpact(s, p, plan).minimumAfterProtected, 70000);
 });
+test("compra de dólares aparece na saída de caixa sem ser novamente descontada do saldo", () => {
+  const s = snapshot();
+  s.events.items.push({
+    id: "fx:1",
+    kind: "foreign_exchange",
+    accountId: "1",
+    date: "2028-01-04",
+    signedAmount: money("-100.00"),
+  });
+  const p = projectCashFlow({
+    referenceDate: s.referenceDate,
+    endDate: "2028-01-31",
+    accounts: s.accounts,
+    actualMovements: { status: "complete", items: s.events.items },
+    planned: { status: "complete", items: [] },
+    includeExpectedIncome: true,
+  });
+  assert.equal(p.projectedBalance, 100000);
+  const rows = monthlyCashDiagnostics(s, p, null, "2028-01-31").rows;
+  assert.equal(rows[0].expense, 10000);
+});

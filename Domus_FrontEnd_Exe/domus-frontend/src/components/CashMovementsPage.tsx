@@ -110,7 +110,7 @@ export function CashMovementsPage() {
   };
 
   return <div className="space-y-6">
-    <div><h2 className="text-xl font-bold" style={{ color: "var(--financial-trust)" }}>Movimentações</h2><p className="mt-1 text-sm">Registre apenas valores que ainda não foram incluídos no saldo informado da conta.</p></div>
+    <div><h2 className="text-xl font-bold" style={{ color: "var(--financial-trust)" }}>Movimentações</h2><p className="mt-1 text-sm">Registre apenas valores que ainda não foram incluídos no saldo informado da conta.</p><p className="mt-1 text-sm text-muted-foreground">Compras de dólar também atualizam o saldo. Consulte e estorne essas compras em Investimentos → Exterior e dólar.</p></div>
     {message && <p role="status">{message}</p>}
     {loading ? <p>Carregando...</p> : <>
       <Card><CardHeader><CardTitle>Registrar entrada ou saída</CardTitle></CardHeader><CardContent>

@@ -57,6 +57,7 @@ export function accountsFromBalances(rows: readonly AccountBalanceRow[]): DataSe
 /** Actual settlements and planned obligations are separate; a credit purchase is not a cash payment. */
 export type FinancialEvent =
   | { id: string; kind: "income_received" | "expense_paid" | "statement_paid"; accountId: string; amount: Centavos; date: string; sourceId: string; sourceMonth: string }
+  | { id: string; kind: "foreign_exchange"; accountId: string; signedAmount: Centavos; date: string }
   | { id: string; kind: "reversal"; accountId: string; signedAmount: Centavos; date: string; reversalOf: string }
   | { id: string; kind: "income_expected" | "expense_due" | "statement_due"; accountId: string | null; amount: Centavos; date: string | null; sourceId: string; sourceMonth: string }
   | { id: string; kind: "credit_purchase"; cardId: string; amount: Centavos; date: string | null; sourceId: string };
@@ -156,6 +157,7 @@ export function snapshotFromRpc(value: unknown): CapturedFinancialSnapshotV1 {
     const accountId = requiredText(item.accountId);
     if (!accountIds.has(accountId)) throw new Error("Conta da movimentação não encontrada.");
     const date = requiredText(item.date);
+    if (item.kind === "foreign_exchange") return { id, kind: "foreign_exchange", accountId, date, signedAmount: moneyField(item.signedAmount) };
     if (item.kind === "reversal") return { id, kind: "reversal", accountId, date, signedAmount: moneyField(item.signedAmount), reversalOf: requiredText(item.reversalOf) };
     const kind = item.kind === "income" ? "income_received" : item.kind === "expense" ? "expense_paid" : item.kind === "statement" ? "statement_paid" : null;
     if (!kind) throw new Error("Tipo de movimentação desconhecido.");

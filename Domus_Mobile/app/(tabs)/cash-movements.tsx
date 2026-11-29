@@ -98,6 +98,7 @@ export default function CashMovementsScreen() {
   return <ScrollView className="flex-1 bg-white dark:bg-slate-900" contentContainerClassName="gap-4 p-4 pb-28" keyboardShouldPersistTaps="handled">
     <ScreenHeader title="Movimentações" subtitle="Entradas e saídas efetivas" icon="swap-vertical" />
     <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">Registre apenas valores que ainda não foram incluídos no saldo informado da conta.</Text>
+    <Text className="text-sm text-mutedForeground dark:text-mutedForegroundDark">Compras de dólar também atualizam o saldo. Consulte e estorne essas compras em Investimentos → Exterior e dólar.</Text>
     {loading ? <Text className="text-cardForeground dark:text-cardForegroundDark">Carregando...</Text> : <>
       <Card><CardHeader><CardTitle>Registrar entrada ou saída</CardTitle></CardHeader><CardContent className="gap-3">
         {accounts.length === 0 ? <Text className="text-cardForeground dark:text-cardForegroundDark">Cadastre uma conta em Contas e saldos antes de registrar movimentações.</Text> : <>

@@ -62,6 +62,9 @@ export function monthlyCashDiagnostics(
           income ? event.amount : 0,
           income ? 0 : event.amount,
         );
+      } else if (event.kind === "foreign_exchange") {
+        // Exchange is a transfer of cash, not consumption; the cash-flow view records the outflow.
+        adjust(event.date.slice(0, 7), 0, -event.signedAmount);
       }
     }
   if (snapshot.events.status !== "unavailable")
