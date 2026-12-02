@@ -20,4 +20,4 @@ export interface Investment extends Transaction {
   expectedReturn: number;
 }
 
-export type Page = 'login' | 'dashboard' | 'income' | 'expenses' | 'investments';
+export type Page = 'login' | 'dashboard' | 'income' | 'tithe' | 'expenses' | 'investments';

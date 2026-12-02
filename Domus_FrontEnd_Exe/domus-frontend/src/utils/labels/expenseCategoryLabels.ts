@@ -8,4 +8,6 @@ export const expenseCategoryLabels: Record<string, string> = {
   Healthcare: "Saúde",
   Education: "Educação",
   Other: "Outros",
+  Tithe: "Dízimo",
+  Dízimo: "Dízimo",
 };

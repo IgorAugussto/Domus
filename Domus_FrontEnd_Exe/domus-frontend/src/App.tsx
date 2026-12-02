@@ -1,4 +1,5 @@
 import { IntelligencePage } from "./components/IntelligencePage";
+import TithePage from "./components/TithePage";
 // src/App.tsx
 import { Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
@@ -33,6 +34,7 @@ export default function App() {
           <Route path="/accounts" element={<FinancialAccountsPage />} />
           <Route path="/movements" element={<CashMovementsPage />} />
           <Route path="/income" element={<IncomePage />} />
+          <Route path="/tithe" element={<TithePage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
           <Route path="/investments" element={<InvestmentsPage />} />
           <Route path="/payments" element={<Payments />} />

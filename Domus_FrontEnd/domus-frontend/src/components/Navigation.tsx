@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { ArrowLeftRight, BarChart3, BellRing, ChevronsLeft, ChevronsRight, CreditCard, DollarSign, FileText, Home, IdCard, LayoutDashboard, LogOut, Menu, Moon, Sun, TrendingUp, Wallet, X, Target } from "lucide-react";
+import { ArrowLeftRight, BarChart3, BellRing, ChevronsLeft, ChevronsRight, CreditCard, DollarSign, FileText, Home, IdCard, LayoutDashboard, LogOut, Menu, Moon, Sun, TrendingUp, Wallet, X, Target, Heart } from "lucide-react";
 import { useTheme } from "../hooks/useTheme";
 
-type Page = "dashboard" | "accounts" | "income" | "expenses" | "investments" | "payments" | "cards" | "statements" | "review" | "movements" | "intelligence";
+type Page = "dashboard" | "accounts" | "income" | "expenses" | "investments" | "payments" | "cards" | "statements" | "review" | "movements" | "intelligence" | "tithe";
 interface NavigationProps {
   onPageChange: (page: Page) => void;
   onLogout: () => void;
@@ -20,6 +20,7 @@ const sections: { title: string; pages: { id: Page; label: string; icon: typeof 
   ] },
   { title: "Finanças", pages: [
     { id: "income", label: "Receitas", icon: TrendingUp },
+    { id: "tithe", label: "Dízimo", icon: Heart },
     { id: "expenses", label: "Despesas", icon: DollarSign },
     { id: "investments", label: "Investimentos", icon: BarChart3 },
     { id: "payments", label: "Pagamentos", icon: CreditCard },

@@ -12,6 +12,7 @@ import {
 } from "../ui-components/card";
 import { FeedbackToast } from "../components/FeedbackToast";
 import { paymentStatusService, type PaymentMonthItem } from "../service/paymentStatusService";
+import { creditCardService, type CreditCard } from "../service/creditCardService";
 
 export type PaymentType = "Cartão de Crédito" | "Boleto";
 
@@ -141,6 +142,7 @@ export function Payments() {
   const navigate = useNavigate();
   const [yearMonth, setYearMonth] = useState<string>(getCurrentYearMonth());
   const [payments, setPayments] = useState<PaymentMonthItem[]>([]);
+  const [cards, setCards] = useState<CreditCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "PAID">("ALL");
@@ -159,6 +161,10 @@ export function Payments() {
       .catch(() => setToast({ message: "Erro ao carregar pagamentos.", type: "error" }))
       .finally(() => setLoading(false));
   }, [yearMonth]);
+
+  useEffect(() => {
+    creditCardService.getAll().then(setCards).catch(() => setCards([]));
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -184,7 +190,7 @@ export function Payments() {
 
   // ── Pagar todos do mês ──
   const handlePayAll = async () => {
-    const pending = payments.filter((p) => !p.paid && !p.hasCashMovements);
+    const pending = payments.filter((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
     if (pending.length === 0) return;
     try {
       const results = await Promise.allSettled(pending.map((p) => paymentStatusService.toggle(p.outgoingId, yearMonth, true)));
@@ -200,9 +206,15 @@ export function Payments() {
 
   // ── Filtra por status ──
   const filtered = useMemo(() => {
-    if (filterStatus === "PENDING") return payments.filter((p) => !p.paid);
-    if (filterStatus === "PAID") return payments.filter((p) => p.paid);
-    return payments;
+    const nonCard = payments.filter((p) => p.paymentType !== "Cartão de Crédito");
+    const cardItems = payments.filter((p) => p.paymentType === "Cartão de Crédito");
+    const groups = new Map<number | undefined, PaymentMonthItem[]>();
+    for (const item of cardItems) groups.set(item.creditCardId, [...(groups.get(item.creditCardId) ?? []), item]);
+    const keep = (items: PaymentMonthItem[]) => filterStatus === "PENDING" ? items.some((p) => !p.paid) : filterStatus === "PAID" ? items.some((p) => p.paid) : items.length > 0;
+    return {
+      nonCard: filterStatus === "PENDING" ? nonCard.filter((p) => !p.paid) : filterStatus === "PAID" ? nonCard.filter((p) => p.paid) : nonCard,
+      cards: [...groups.entries()].map(([id, items]) => ({ id, items })).filter((group) => keep(group.items)),
+    };
   }, [payments, filterStatus]);
 
   // ── Totais ──
@@ -210,7 +222,7 @@ export function Payments() {
   const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Math.max(0, Number(p.value) - p.cashPaid), 0);
   const paidTotal = grandTotal - pendingTotal;
   const paidCount = payments.filter((p) => p.paid).length;
-  const allPaid = !payments.some((p) => !p.paid && !p.hasCashMovements);
+  const allPaid = !payments.some((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
 
   const filterOptions: {
     key: "ALL" | "PENDING" | "PAID";
@@ -431,13 +443,13 @@ export function Payments() {
                 Use ← e → para navegar entre os meses.
               </p>
             </div>
-          ) : filtered.length === 0 ? (
+          ) : filtered.nonCard.length === 0 && filtered.cards.length === 0 ? (
             <p className="text-center py-6 text-sm" style={{ color: "var(--muted-foreground)" }}>
               Nenhuma despesa encontrada para o filtro selecionado.
             </p>
           ) : (
             <ul className="space-y-2">
-              {filtered.map((item) => (
+              {filtered.nonCard.map((item) => (
                 <PaymentRow
                   key={item.outgoingId}
                   item={item}
@@ -445,6 +457,23 @@ export function Payments() {
                   onRegister={(payment) => navigate(payment.paymentType === "Cartão de Crédito" ? "/statements" : `/movements?kind=expense&source=${payment.outgoingId}&month=${yearMonth}`)}
                 />
               ))}
+              {filtered.cards.map(({ id, items }) => {
+                const card = cards.find((entry) => entry.id === id);
+                const cardName = card ? `${card.nickname?.trim() || card.brand} •••• ${card.lastFourDigits}` : "Cartão de crédito";
+                const total = items.reduce((sum, item) => sum + Number(item.value), 0);
+                const paid = items.filter((item) => item.paid).length;
+                return <li key={`card-${id ?? "unknown"}`} className="rounded-lg border p-3" style={{ borderColor: "var(--border)", background: "var(--card)" }}>
+                  <details>
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+                      <span className="min-w-0"><strong className="block truncate" style={{ color: "var(--card-foreground)" }}>{cardName}</strong><span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s)</span></span>
+                      <strong className="shrink-0" style={{ color: "var(--financial-danger)" }}>R$ {total.toFixed(2)}</strong>
+                    </summary>
+                    <ul className="mt-3 space-y-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+                      {items.map((item) => <PaymentRow key={item.outgoingId} item={item} onToggle={handleToggle} onRegister={() => navigate("/statements")} />)}
+                    </ul>
+                  </details>
+                </li>;
+              })}
             </ul>
           )}
         </CardContent>

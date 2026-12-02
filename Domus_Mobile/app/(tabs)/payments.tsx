@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { FeedbackToast } from "@/components/FeedbackToast";
 import { ScreenHeader } from "@/components/ui/ScreenHeader";
 import { paymentStatusService, type PaymentMonthItem } from "@/services/paymentStatusService";
+import { creditCardService, type CreditCard } from "@/services/creditCardService";
 
 const MONTH_NAMES: Record<string, string> = {
   "01": "Janeiro", "02": "Fevereiro", "03": "Março",
@@ -48,6 +49,7 @@ export default function PaymentsScreen() {
   const router = useRouter();
   const [yearMonth, setYearMonth] = useState(getCurrentYearMonth());
   const [payments, setPayments] = useState<PaymentMonthItem[]>([]);
+  const [cards, setCards] = useState<CreditCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [filterStatus, setFilterStatus] = useState<FilterStatus>("ALL");
@@ -63,6 +65,10 @@ export default function PaymentsScreen() {
       .catch(() => setToast({ message: "Erro ao carregar pagamentos.", type: "error" }))
       .finally(() => setLoading(false));
   }, [yearMonth]);
+
+  useEffect(() => {
+    creditCardService.getAll().then(setCards).catch(() => setCards([]));
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -81,7 +87,7 @@ export default function PaymentsScreen() {
   };
 
   const handlePayAll = async () => {
-    const pending = payments.filter((p) => !p.paid && !p.hasCashMovements);
+    const pending = payments.filter((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
     if (pending.length === 0) return;
     try {
       const results = await Promise.allSettled(pending.map((p) => paymentStatusService.toggle(p.outgoingId, yearMonth, true)));
@@ -96,16 +102,22 @@ export default function PaymentsScreen() {
   };
 
   const filtered = useMemo(() => {
-    if (filterStatus === "PENDING") return payments.filter((p) => !p.paid);
-    if (filterStatus === "PAID") return payments.filter((p) => p.paid);
-    return payments;
+    const nonCard = payments.filter((p) => p.paymentType !== "Cartão de Crédito");
+    const grouped = new Map<number | undefined, PaymentMonthItem[]>();
+    for (const item of payments.filter((p) => p.paymentType === "Cartão de Crédito")) grouped.set(item.creditCardId, [...(grouped.get(item.creditCardId) ?? []), item]);
+    const cards = [...grouped.entries()].map(([id, items]) => ({ id, items })).filter(({ items }) => filterStatus === "PENDING" ? items.some((p) => !p.paid) : filterStatus === "PAID" ? items.some((p) => p.paid) : true);
+    return { nonCard: filterStatus === "PENDING" ? nonCard.filter((p) => !p.paid) : filterStatus === "PAID" ? nonCard.filter((p) => p.paid) : nonCard, cards };
   }, [payments, filterStatus]);
 
   const grandTotal = payments.reduce((acc, p) => acc + Number(p.value), 0);
   const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Math.max(0, Number(p.value) - p.cashPaid), 0);
   const paidTotal = grandTotal - pendingTotal;
   const paidCount = payments.filter((p) => p.paid).length;
-  const allPaid = !payments.some((p) => !p.paid && !p.hasCashMovements);
+  const allPaid = !payments.some((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
+  const listItems: ({ kind: "payment"; item: PaymentMonthItem } | { kind: "card"; id?: number; items: PaymentMonthItem[] })[] = [
+    ...filtered.nonCard.map((item) => ({ kind: "payment" as const, item })),
+    ...filtered.cards.map((group) => ({ kind: "card" as const, ...group })),
+  ];
 
   if (loading) {
     return (
@@ -119,8 +131,8 @@ export default function PaymentsScreen() {
   return (
     <View className="flex-1 bg-white dark:bg-slate-900">
       <FlatList
-        data={filtered}
-        keyExtractor={(item) => String(item.outgoingId)}
+        data={listItems}
+        keyExtractor={(item) => item.kind === "payment" ? String(item.item.outgoingId) : `card-${item.id ?? "unknown"}`}
         contentContainerClassName="gap-3 p-4 pb-28"
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
@@ -232,7 +244,7 @@ export default function PaymentsScreen() {
               </View>
             )}
 
-            {payments.length > 0 && filtered.length === 0 && (
+            {payments.length > 0 && listItems.length === 0 && (
               <Text className="text-center py-6 text-sm text-mutedForeground dark:text-mutedForegroundDark">
                 Nenhuma despesa encontrada para o filtro selecionado.
               </Text>
@@ -240,14 +252,29 @@ export default function PaymentsScreen() {
           </View>
         }
         ItemSeparatorComponent={() => <View className="h-2" />}
-        renderItem={({ item }) => (
-          <PaymentRow item={item} onToggle={handleToggle} onRegister={(payment) => payment.paymentType === "Cartão de Crédito" ? router.push("./statements") : router.push({ pathname: "./cash-movements", params: { kind: "expense", source: String(payment.outgoingId), month: yearMonth } })} />
-        )}
+        renderItem={({ item }) => item.kind === "payment" ? (
+          <PaymentRow item={item.item} onToggle={handleToggle} onRegister={(payment) => router.push({ pathname: "./cash-movements", params: { kind: "expense", source: String(payment.outgoingId), month: yearMonth } })} />
+        ) : <CardPaymentGroup id={item.id} items={item.items} cards={cards} onToggle={handleToggle} onRegister={() => router.push("./statements")} yearMonth={yearMonth} />}
       />
 
       {toast && <FeedbackToast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </View>
   );
+}
+
+function CardPaymentGroup({ id, items, cards, onToggle, onRegister, yearMonth }: { id?: number; items: PaymentMonthItem[]; cards: CreditCard[]; onToggle: (id: number, paid: boolean) => void; onRegister: () => void; yearMonth: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const card = cards.find((entry) => entry.id === id);
+  const name = card ? `${card.nickname?.trim() || card.brand} •••• ${card.lastFourDigits}` : "Cartão de crédito";
+  const total = items.reduce((sum, item) => sum + Number(item.value), 0);
+  const paid = items.filter((item) => item.paid).length;
+  return <View className="rounded-lg border border-border dark:border-borderDark p-3">
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} className="flex-row items-center justify-between gap-3">
+      <View className="flex-1"><Text className="font-semibold text-cardForeground dark:text-cardForegroundDark">{name}</Text><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s)</Text></View>
+      <Text className="font-bold text-financial-danger dark:text-financial-dangerDark">{currency(total)}</Text><Text className="text-lg">{expanded ? "⌃" : "⌄"}</Text>
+    </Pressable>
+    {expanded && <View className="mt-3 gap-2 border-t border-border dark:border-borderDark pt-3">{items.map((item) => <PaymentRow key={item.outgoingId} item={item} onToggle={onToggle} onRegister={onRegister} />)}</View>}
+  </View>;
 }
 
 function SummaryTile({
