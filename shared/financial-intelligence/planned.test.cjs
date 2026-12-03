@@ -26,7 +26,7 @@ test('distribui centavos e conserva frequência anual; avisa quando não há car
  assert.ok(result.reason.includes('dados ou fechamento incompletos')); assert.ok(!result.items.some(x=>x.sourceId==='3'));
 });
 
-test('agrupa parcelas em faturas sem debitar a compra; compra no fechamento vai para a seguinte', () => {
+test('agrupa parcelas em faturas sem debitar a compra; compra no fechamento inicia o ciclo do mês', () => {
  const data=raw(); data.referenceDate='2028-01-01';
  data.cards=[{id:'c',closingDay:7,dueDay:14}];
  data.expenses=[{id:'p',value:'200.00',installmentTotal:'1200.00',startDate:'2028-01-07',durationInMonths:6,frequency:'Monthly',paymentType:'Cartão de Crédito',plannedAccountId:null,cardId:'c',purchaseAt:null}];
@@ -39,10 +39,10 @@ test('agrupa parcelas em faturas sem debitar a compra; compra no fechamento vai 
 
 test('usa a fatura informada pelo banco e explica divergência', () => {
  const data=raw(); data.cards=[{id:'c',closingDay:20,dueDay:5}];
- data.expenses=[{id:'p',value:'200.00',installmentTotal:null,startDate:'2028-01-01',durationInMonths:1,frequency:'One-time',paymentType:'Cartão de Crédito',plannedAccountId:null,cardId:'c',purchaseAt:null}];
- data.statements=[{id:'s',cardId:'c',month:'2028-01-01',bankTotal:'250.00',calculatedTotal:'200.00',reconciliationStatus:'needs_review',paymentStatus:'pending'}];
+ data.expenses=[{id:'p',value:'200.00',installmentTotal:null,startDate:'2028-01-20',durationInMonths:1,frequency:'One-time',paymentType:'Cartão de Crédito',plannedAccountId:null,cardId:'c',purchaseAt:null}];
+ data.statements=[{id:'s',cardId:'c',month:'2028-03-01',bankTotal:'250.00',calculatedTotal:'200.00',reconciliationStatus:'needs_review',paymentStatus:'pending'}];
  const result=plannedFromSnapshot(snapshotFromRpc(data),'2028-03-31');
- assert.deepEqual(result.items.map(x=>[x.date,x.amount]),[['2028-02-05',25000]]); assert.ok(result.reason.includes('diferença'));
+ assert.deepEqual(result.items.map(x=>[x.date,x.amount]),[['2028-03-05',25000]]); assert.ok(result.reason.includes('diferença'));
 });
 
 test('pagamento parcial de fatura é abatido uma vez do que falta pagar', () => {

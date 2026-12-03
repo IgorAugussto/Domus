@@ -1,5 +1,5 @@
+import { QuickMovementButton } from "@/components/QuickMovementButton";
 import { useState, useEffect, useMemo } from "react";
-import { useRouter } from "expo-router";
 import { View, Text, FlatList, Pressable, ActivityIndicator } from "react-native";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { FeedbackToast } from "@/components/FeedbackToast";
@@ -46,7 +46,6 @@ const FILTER_OPTIONS: { key: FilterStatus; label: string; color: string }[] = [
 ];
 
 export default function PaymentsScreen() {
-  const router = useRouter();
   const [yearMonth, setYearMonth] = useState(getCurrentYearMonth());
   const [payments, setPayments] = useState<PaymentMonthItem[]>([]);
   const [cards, setCards] = useState<CreditCard[]>([]);
@@ -54,6 +53,7 @@ export default function PaymentsScreen() {
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [filterStatus, setFilterStatus] = useState<FilterStatus>("ALL");
 
+  const refresh = async () => { setPayments(await paymentStatusService.getByMonth(yearMonth)); };
   const currentYearMonth = getCurrentYearMonth();
   const isCurrentMonth = yearMonth === currentYearMonth;
 
@@ -76,31 +76,6 @@ export default function PaymentsScreen() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const handleToggle = async (outgoingId: number, paid: boolean) => {
-    try {
-      const updated = await paymentStatusService.toggle(outgoingId, yearMonth, paid);
-      setPayments((prev) => prev.map((p) => (p.outgoingId === outgoingId ? { ...p, paid: updated.paid, legacyMarked: updated.paid } : p)));
-      setToast({ message: paid ? "Marcação salva. O saldo não foi alterado." : "Marcação removida. O saldo não foi alterado.", type: "success" });
-    } catch {
-      setToast({ message: "Para pagamentos pela conta, use Movimentações.", type: "error" });
-    }
-  };
-
-  const handlePayAll = async () => {
-    const pending = payments.filter((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
-    if (pending.length === 0) return;
-    try {
-      const results = await Promise.allSettled(pending.map((p) => paymentStatusService.toggle(p.outgoingId, yearMonth, true)));
-      setPayments(await paymentStatusService.getByMonth(yearMonth));
-      setToast(results.some((result) => result.status === "rejected")
-        ? { message: "Algumas marcações falharam. Confira a lista.", type: "error" }
-        : { message: "Marcações salvas. O saldo não foi alterado!", type: "success" });
-    } catch {
-      try { setPayments(await paymentStatusService.getByMonth(yearMonth)); } catch { /* mantém a lista anterior */ }
-      setToast({ message: "Algumas marcações podem ter falhado. Confira a lista.", type: "error" });
-    }
-  };
-
   const filtered = useMemo(() => {
     const nonCard = payments.filter((p) => p.paymentType !== "Cartão de Crédito");
     const grouped = new Map<number | undefined, PaymentMonthItem[]>();
@@ -113,7 +88,6 @@ export default function PaymentsScreen() {
   const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Math.max(0, Number(p.value) - p.cashPaid), 0);
   const paidTotal = grandTotal - pendingTotal;
   const paidCount = payments.filter((p) => p.paid).length;
-  const allPaid = !payments.some((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
   const listItems: ({ kind: "payment"; item: PaymentMonthItem } | { kind: "card"; id?: number; items: PaymentMonthItem[] })[] = [
     ...filtered.nonCard.map((item) => ({ kind: "payment" as const, item })),
     ...filtered.cards.map((group) => ({ kind: "card" as const, ...group })),
@@ -138,7 +112,7 @@ export default function PaymentsScreen() {
         ListHeaderComponent={
           <View className="gap-4 mb-2">
             <ScreenHeader title="Pagamentos" subtitle="Acompanhe o que ainda precisa ser pago" icon="card" />
-            <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">As marcações antigas não movimentam o saldo. Para registrar pagamento ou fatura, use <Text className="font-bold underline" onPress={() => router.push("./cash-movements")}>Movimentações</Text>.</Text>
+            <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">Use o check para confirmar o pagamento pela conta. Marcações antigas continuam identificadas como sem conta.</Text>
 
             <View className="flex-row gap-1 p-1 rounded-xl border border-border dark:border-borderDark self-start">
               {FILTER_OPTIONS.map((opt) => {
@@ -211,16 +185,7 @@ export default function PaymentsScreen() {
                     </Text>
                   </CardTitle>
 
-                  {!allPaid && payments.length > 0 && (
-                    <Pressable
-                      onPress={handlePayAll}
-                      className="px-3 py-1.5 rounded-lg border border-financial-success dark:border-financial-successDark"
-                    >
-                      <Text className="text-xs font-medium text-financial-success dark:text-financial-successDark">
-                        ✅ Marcar todos (sem alterar saldo)
-                      </Text>
-                    </Pressable>
-                  )}
+
                 </View>
 
                 <View className="h-1.5 rounded-full overflow-hidden bg-border dark:bg-borderDark">
@@ -253,8 +218,8 @@ export default function PaymentsScreen() {
         }
         ItemSeparatorComponent={() => <View className="h-2" />}
         renderItem={({ item }) => item.kind === "payment" ? (
-          <PaymentRow item={item.item} onToggle={handleToggle} onRegister={(payment) => router.push({ pathname: "./cash-movements", params: { kind: "expense", source: String(payment.outgoingId), month: yearMonth } })} />
-        ) : <CardPaymentGroup id={item.id} items={item.items} cards={cards} onToggle={handleToggle} onRegister={() => router.push("./statements")} yearMonth={yearMonth} />}
+          <PaymentRow item={item.item} month={yearMonth} onSaved={refresh} />
+        ) : <CardPaymentGroup id={item.id} items={item.items} cards={cards} onSaved={refresh} yearMonth={yearMonth} />}
       />
 
       {toast && <FeedbackToast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
@@ -262,18 +227,21 @@ export default function PaymentsScreen() {
   );
 }
 
-function CardPaymentGroup({ id, items, cards, onToggle, onRegister, yearMonth }: { id?: number; items: PaymentMonthItem[]; cards: CreditCard[]; onToggle: (id: number, paid: boolean) => void; onRegister: () => void; yearMonth: string }) {
+function CardPaymentGroup({ id, items, cards, onSaved, yearMonth }: { id?: number; items: PaymentMonthItem[]; cards: CreditCard[]; onSaved:()=>Promise<void>; yearMonth: string }) {
   const [expanded, setExpanded] = useState(false);
   const card = cards.find((entry) => entry.id === id);
   const name = card ? `${card.nickname?.trim() || card.brand} •••• ${card.lastFourDigits}` : "Cartão de crédito";
   const total = items.reduce((sum, item) => sum + Number(item.value), 0);
   const paid = items.filter((item) => item.paid).length;
   return <View className="rounded-lg border border-border dark:border-borderDark p-3">
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} className="flex-row items-center justify-between gap-3">
-      <View className="flex-1"><Text className="font-semibold text-cardForeground dark:text-cardForegroundDark">{name}</Text><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s)</Text></View>
-      <Text className="font-bold text-financial-danger dark:text-financial-dangerDark">{currency(total)}</Text><Text className="text-lg">{expanded ? "⌃" : "⌄"}</Text>
-    </Pressable>
-    {expanded && <View className="mt-3 gap-2 border-t border-border dark:border-borderDark pt-3">{items.map((item) => <PaymentRow key={item.outgoingId} item={item} onToggle={onToggle} onRegister={onRegister} />)}</View>}
+    <View className="flex-row items-center gap-3">
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} className="flex-1 flex-row items-center justify-between gap-3">
+        <View className="flex-1"><Text className="font-semibold text-cardForeground dark:text-cardForegroundDark">{name}</Text><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s) · {expanded ? "⌃" : "⌄"}</Text></View>
+        <Text className="font-bold text-financial-danger dark:text-financial-dangerDark">{currency(total)}</Text>
+      </Pressable>
+      <QuickMovementButton kind="statement" sourceId={id ?? 0} month={yearMonth} total={total} description={name} onSaved={onSaved} />
+    </View>
+    {expanded && <View className="mt-3 gap-2 border-t border-border dark:border-borderDark pt-3">{items.map((item) => <PaymentRow key={item.outgoingId} item={item} month={yearMonth} onSaved={onSaved} />)}</View>}
   </View>;
 }
 
@@ -299,12 +267,10 @@ function SummaryTile({
 
 function PaymentRow({
   item,
-  onToggle,
-  onRegister,
+  month, onSaved,
 }: {
   item: PaymentMonthItem;
-  onToggle: (outgoingId: number, paid: boolean) => void;
-  onRegister: (item: PaymentMonthItem) => void;
+  month:string; onSaved:()=>Promise<void>;
 }) {
   const accent = PAYMENT_ACCENT[item.paymentType] ?? PAYMENT_ACCENT["Cartão de Crédito"];
 
@@ -338,15 +304,11 @@ function PaymentRow({
         }}
       >
         <Text className="text-xs font-medium" style={{ color: item.paid ? "#10b981" : accent }}>
-          {item.hasCashMovements ? (item.paid ? "Pago pela conta" : item.cashPaid > 0 ? `Parcial: ${currency(item.cashPaid)}` : "Estornado") : item.paid ? "Marcado (sem conta)" : "Pendente"}
+          {item.paymentType === "Cartão de Crédito" && item.hasCashMovements ? (item.paid ? "Fatura paga" : "Fatura parcial") : item.hasCashMovements ? (item.paid ? "Pago pela conta" : item.cashPaid > 0 ? `Parcial: ${currency(item.cashPaid)}` : "Estornado") : item.paid ? "Marcado (sem conta)" : "Pendente"}
         </Text>
       </View>
 
-      {(item.paymentType === "Cartão de Crédito" || !item.paid) && <Pressable accessibilityRole="button" onPress={() => onRegister(item)}><Text className="text-xs font-semibold text-financial-trust dark:text-financial-trustDark">{item.paymentType === "Cartão de Crédito" ? "Fatura" : "Registrar"}</Text></Pressable>}
-
-      {!item.hasCashMovements && <Pressable accessibilityLabel="Alterar marcação sem movimentar saldo" onPress={() => onToggle(item.outgoingId, !item.paid)}>
-        <Text className="text-base">{item.paid ? "↩️" : "✅"}</Text>
-      </Pressable>}
+      {item.paymentType !== "Cartão de Crédito" && <QuickMovementButton kind="expense" sourceId={item.outgoingId} month={month} total={item.value} description={item.description} onSaved={onSaved} />}
     </View>
   );
 }

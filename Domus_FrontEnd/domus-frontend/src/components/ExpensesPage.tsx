@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "./RangeFilters";
 // src/components/ExpensesPage.tsx
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -40,6 +41,7 @@ const formatDateToISO = (date: string) => {
 };
 
 export default function ExpensesPage() {
+  const rangeFilters=useRangeFilters();
   const [amount, setAmount] = useState("");
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [plannedAccountId, setPlannedAccountId] = useState("");
@@ -309,6 +311,7 @@ export default function ExpensesPage() {
   };
 
   const filteredCosts = costs.filter((cost) => {
+    if (!rangeFilters.matches(cost.startDate,cost.value)) return false;
     const searchTerm = search.trim().toLocaleLowerCase("pt-BR");
     const date = new Date(`${cost.startDate}T00:00:00`);
     const now = new Date();
@@ -710,7 +713,7 @@ export default function ExpensesPage() {
           </Select>
         </CardHeader>
         <CardContent>
-          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
+          <RangeFilters filters={rangeFilters} onChange={()=>setCurrentPage(1)} /><div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
             <Input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} placeholder="Buscar estabelecimento ou categoria" />
             <Select value={originFilter} onValueChange={(value) => { setOriginFilter(value); setCurrentPage(1); }}><SelectTrigger><SelectValue placeholder="Origem" /></SelectTrigger><SelectContent><SelectItem value="ALL">Todas as origens</SelectItem><SelectItem value="manual">Manual</SelectItem><SelectItem value="notification">Notificação</SelectItem><SelectItem value="statement_import">Importada</SelectItem></SelectContent></Select>
             <Select value={reviewFilter} onValueChange={(value) => { setReviewFilter(value); setCurrentPage(1); }}><SelectTrigger><SelectValue placeholder="Revisão" /></SelectTrigger><SelectContent><SelectItem value="ALL">Todas as revisões</SelectItem><SelectItem value="PENDING">Pendentes de revisão</SelectItem><SelectItem value="REVIEWED">Revisadas</SelectItem></SelectContent></Select>

@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "./RangeFilters";
 import {
   useCallback,
   useEffect,
@@ -125,6 +126,7 @@ function Field({
 }
 
 export function ForeignInvestments() {
+  const rangeFilters=useRangeFilters();
   const [data, setData] = useState<ForeignSnapshot | null>(null),
     [accounts, setAccounts] = useState<FinancialAccount[]>([]),
     [loading, setLoading] = useState(true),
@@ -719,13 +721,13 @@ export function ForeignInvestments() {
             <CardHeader>
               <CardTitle>Seus ativos no exterior</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-3"><RangeFilters filters={rangeFilters} description="Filtrar pela data da avaliação e pelo valor atual (USD)." />{data.assets.length>0 && !data.assets.some(asset=>rangeFilters.matches(asset.valuationDate,Number(asset.valueUsd))) && <p className="text-sm text-muted-foreground">Nenhum ativo corresponde aos filtros.</p>}
               {data.assets.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   Você ainda não cadastrou ativos no exterior.
                 </p>
               ) : (
-                data.assets.map((asset) => (
+                data.assets.filter(asset=>rangeFilters.matches(asset.valuationDate,Number(asset.valueUsd))).map((asset) => (
                   <div
                     className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"
                     key={asset.id}

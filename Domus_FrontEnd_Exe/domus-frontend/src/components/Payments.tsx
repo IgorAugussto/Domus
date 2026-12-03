@@ -1,9 +1,9 @@
+import { QuickMovementButton } from "./QuickMovementButton";
 // =====================================================================
 // Payments.tsx — Aba "Pagamentos"
 // =====================================================================
 
 import { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -66,12 +66,10 @@ function addMonths(ym: string, delta: number): string {
 
 function PaymentRow({
   item,
-  onToggle,
-  onRegister,
+  month, onSaved,
 }: {
   item: PaymentMonthItem;
-  onToggle: (outgoingId: number, paid: boolean) => void;
-  onRegister: (item: PaymentMonthItem) => void;
+  month:string; onSaved:()=>Promise<void>;
 }) {
   const config = PAYMENT_CONFIG[item.paymentType] ?? PAYMENT_CONFIG["Cartão de Crédito"];
 
@@ -118,19 +116,10 @@ function PaymentRow({
           }`}
           style={{ color: item.paid ? "var(--financial-success)" : config.accentVar }}
         >
-          {item.hasCashMovements ? (item.paid ? "Pago pela conta" : item.cashPaid > 0 ? `Parcial: R$ ${item.cashPaid.toFixed(2)}` : "Estornado") : item.paid ? "Marcado (sem conta)" : "Pendente"}
+          {item.paymentType === "Cartão de Crédito" && item.hasCashMovements ? (item.paid ? "Fatura paga" : "Fatura parcial") : item.hasCashMovements ? (item.paid ? "Pago pela conta" : item.cashPaid > 0 ? `Parcial: R$ ${item.cashPaid.toFixed(2)}` : "Estornado") : item.paid ? "Marcado (sem conta)" : "Pendente"}
         </span>
 
-        {(item.paymentType === "Cartão de Crédito" || !item.paid) && <button type="button" onClick={() => onRegister(item)} className="text-xs font-semibold underline" style={{ color: "var(--financial-trust)" }}>{item.paymentType === "Cartão de Crédito" ? "Ver fatura" : "Registrar pagamento"}</button>}
-
-        {!item.hasCashMovements && <button
-          type="button"
-          title={item.paid ? "Desfazer marcação (não altera saldo)" : "Marcar sem movimentar saldo"}
-          onClick={() => onToggle(item.outgoingId, !item.paid)}
-          className="cursor-pointer transition-opacity hover:opacity-70"
-        >
-          {item.paid ? "↩️" : "✅"}
-        </button>}
+        {item.paymentType !== "Cartão de Crédito" && <QuickMovementButton kind="expense" sourceId={item.outgoingId} month={month} total={item.value} description={item.description} onSaved={onSaved} />}
       </div>
     </li>
   );
@@ -139,7 +128,6 @@ function PaymentRow({
 // ── Componente principal ─────────────────────────────────────
 
 export function Payments() {
-  const navigate = useNavigate();
   const [yearMonth, setYearMonth] = useState<string>(getCurrentYearMonth());
   const [payments, setPayments] = useState<PaymentMonthItem[]>([]);
   const [cards, setCards] = useState<CreditCard[]>([]);
@@ -148,6 +136,9 @@ export function Payments() {
   const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "PAID">("ALL");
   const [hoveredFilter, setHoveredFilter] = useState<string | null>(null);
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
+  const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set());
+
+  const refresh = async () => { setPayments(await paymentStatusService.getByMonth(yearMonth)); };
 
   const currentYearMonth = getCurrentYearMonth();
   const isCurrentMonth = yearMonth === currentYearMonth;
@@ -173,37 +164,6 @@ export function Payments() {
   }, [toast]);
 
   // ── Toggle individual por mês ──
-  const handleToggle = async (outgoingId: number, paid: boolean) => {
-    try {
-      const updated = await paymentStatusService.toggle(outgoingId, yearMonth, paid);
-      setPayments((prev) =>
-        prev.map((p) => (p.outgoingId === outgoingId ? { ...p, paid: updated.paid, legacyMarked: updated.paid } : p))
-      );
-      setToast({
-        message: paid ? "Marcação salva. O saldo não foi alterado." : "Marcação removida. O saldo não foi alterado.",
-        type: "success",
-      });
-    } catch {
-      setToast({ message: "Não foi possível alterar. Para pagamentos pela conta, use Movimentações.", type: "error" });
-    }
-  };
-
-  // ── Pagar todos do mês ──
-  const handlePayAll = async () => {
-    const pending = payments.filter((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
-    if (pending.length === 0) return;
-    try {
-      const results = await Promise.allSettled(pending.map((p) => paymentStatusService.toggle(p.outgoingId, yearMonth, true)));
-      setPayments(await paymentStatusService.getByMonth(yearMonth));
-      setToast(results.some((result) => result.status === "rejected")
-        ? { message: "Algumas marcações falharam. Confira a lista.", type: "error" }
-        : { message: "Marcações salvas. O saldo não foi alterado!", type: "success" });
-    } catch {
-      try { setPayments(await paymentStatusService.getByMonth(yearMonth)); } catch { /* mantém a lista anterior */ }
-      setToast({ message: "Algumas marcações podem ter falhado. Confira a lista.", type: "error" });
-    }
-  };
-
   // ── Filtra por status ──
   const filtered = useMemo(() => {
     const nonCard = payments.filter((p) => p.paymentType !== "Cartão de Crédito");
@@ -222,7 +182,6 @@ export function Payments() {
   const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Math.max(0, Number(p.value) - p.cashPaid), 0);
   const paidTotal = grandTotal - pendingTotal;
   const paidCount = payments.filter((p) => p.paid).length;
-  const allPaid = !payments.some((p) => p.paymentType !== "Cartão de Crédito" && !p.paid && !p.hasCashMovements);
 
   const filterOptions: {
     key: "ALL" | "PENDING" | "PAID";
@@ -389,7 +348,7 @@ export function Payments() {
       </div>
 
       <div className="rounded-lg border p-3 text-sm" style={{ borderColor: "var(--border)", color: "var(--card-foreground)" }}>
-        As marcações antigas não movimentam o saldo. Para registrar um pagamento pela conta ou pagar uma fatura, use <button type="button" className="font-semibold underline" onClick={() => navigate("/movements")}>Movimentações</button>.
+        Use o check para confirmar o pagamento pela conta. As marcações antigas continuam identificadas como sem conta.
       </div>
 
       {/* ── Lista de pagamentos do mês ── */}
@@ -403,21 +362,7 @@ export function Payments() {
               </span>
             </CardTitle>
 
-            {/* Botão pagar todos — só aparece se houver pendentes */}
-            {!allPaid && payments.length > 0 && (
-              <button
-                type="button"
-                onClick={handlePayAll}
-                className="text-xs font-medium px-3 py-1.5 rounded-lg border transition-all duration-150 cursor-pointer hover:opacity-80"
-                style={{
-                  borderColor: "var(--financial-success)",
-                  color: "var(--financial-success)",
-                  background: "rgba(16,185,129,0.1)",
-                }}
-              >
-                ✅ Marcar todos (sem alterar saldo)
-              </button>
-            )}
+
           </div>
 
           {/* Barra de progresso */}
@@ -453,8 +398,7 @@ export function Payments() {
                 <PaymentRow
                   key={item.outgoingId}
                   item={item}
-                  onToggle={handleToggle}
-                  onRegister={(payment) => navigate(payment.paymentType === "Cartão de Crédito" ? "/statements" : `/movements?kind=expense&source=${payment.outgoingId}&month=${yearMonth}`)}
+                  month={yearMonth} onSaved={refresh}
                 />
               ))}
               {filtered.cards.map(({ id, items }) => {
@@ -462,16 +406,19 @@ export function Payments() {
                 const cardName = card ? `${card.nickname?.trim() || card.brand} •••• ${card.lastFourDigits}` : "Cartão de crédito";
                 const total = items.reduce((sum, item) => sum + Number(item.value), 0);
                 const paid = items.filter((item) => item.paid).length;
-                return <li key={`card-${id ?? "unknown"}`} className="rounded-lg border p-3" style={{ borderColor: "var(--border)", background: "var(--card)" }}>
-                  <details>
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
-                      <span className="min-w-0"><strong className="block truncate" style={{ color: "var(--card-foreground)" }}>{cardName}</strong><span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s)</span></span>
+                const groupKey = String(id ?? "unknown");
+                const expanded = expandedCards.has(groupKey);
+                return <li key={`card-${groupKey}`} className="rounded-lg border p-3" style={{ borderColor: "var(--border)", background: "var(--card)" }}>
+                  <div className="flex items-center gap-3">
+                    <button type="button" aria-expanded={expanded} aria-label={`${expanded ? "Recolher" : "Expandir"} compras de ${cardName}`} onClick={() => setExpandedCards((prev) => { const next = new Set(prev); if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey); return next; })} className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-left">
+                      <span className="min-w-0"><strong className="block truncate" style={{ color: "var(--card-foreground)" }}>{cardName}</strong><span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s) · {expanded ? "⌃" : "⌄"}</span></span>
                       <strong className="shrink-0" style={{ color: "var(--financial-danger)" }}>R$ {total.toFixed(2)}</strong>
-                    </summary>
-                    <ul className="mt-3 space-y-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
-                      {items.map((item) => <PaymentRow key={item.outgoingId} item={item} onToggle={handleToggle} onRegister={() => navigate("/statements")} />)}
-                    </ul>
-                  </details>
+                    </button>
+                    <QuickMovementButton kind="statement" sourceId={card?.id ?? 0} month={yearMonth} total={total} description={`Fatura ${cardName}`} onSaved={refresh} />
+                  </div>
+                  {expanded && <ul className="mt-3 space-y-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+                    {items.map((item) => <PaymentRow key={item.outgoingId} item={item} month={yearMonth} onSaved={refresh} />)}
+                  </ul>}
                 </li>;
               })}
             </ul>

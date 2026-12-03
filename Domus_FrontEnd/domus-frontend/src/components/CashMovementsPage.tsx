@@ -28,11 +28,11 @@ export function CashMovementsPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [kind, setKind] = useState<CashKind>(() => initialParams.current.get("kind") === "statement" ? "statement" : initialParams.current.get("kind") === "expense" ? "expense" : "income");
-  const [account, setAccount] = useState("");
+  const [account, setAccount] = useState(() => initialParams.current.get("account") ?? "");
   const [source, setSource] = useState(() => initialParams.current.get("source") ?? "");
   const [month, setMonth] = useState(() => initialParams.current.get("month") ?? today().slice(0, 7));
-  const [date, setDate] = useState(today);
-  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(() => initialParams.current.get("date") ?? today());
+  const [amount, setAmount] = useState(() => initialParams.current.get("amount") ?? "");
   const [note, setNote] = useState("");
   const [expectedAmount, setExpectedAmount] = useState("");
   const expectedKey = useRef(newRequestKey());
@@ -102,6 +102,7 @@ export function CashMovementsPage() {
     finally { setBusy(false); }
   };
   const labels: Record<CashMovement["kind"], string> = { income: "Recebimento", expense: "Pagamento de despesa", statement: "Pagamento de fatura", reversal: "Estorno" };
+  const accountLabel = (accountId: number) => { const account = accounts.find(value => value.account_id === accountId); return account ? [account.name, account.holder_name].filter(Boolean).join(" · ") : "Conta"; };
   const sourceLabel = (item: CashMovement) => {
     if (item.kind === "income") return incomes.find(value => Number(value.id) === item.income_id)?.description ?? "Receita";
     if (item.kind === "expense") return costs.find(value => value.id === item.outgoing_id)?.description ?? "Despesa";
@@ -128,7 +129,7 @@ export function CashMovementsPage() {
         </form>}
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Últimas 200 movimentações</CardTitle></CardHeader><CardContent className="space-y-3">{movements.length === 0 ? <p>Nenhuma movimentação registrada.</p> : movements.map(item => <div key={item.movement_id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3" style={{ borderColor: "var(--border)" }}>
-        <div><p className="font-semibold">{labels[item.kind]} · {sourceLabel(item)}</p><p className="text-sm">{item.effective_date.split("-").reverse().join("/")} · {accounts.find(a => a.account_id === item.account_id)?.name ?? "Conta"}{item.source_month ? ` · referência ${item.source_month.slice(0, 7)}` : ""}{item.reversed ? " · Estornada" : ""}</p>{item.note && <p className="text-sm">{item.note}</p>}</div>
+        <div><p className="font-semibold">{labels[item.kind]} · {sourceLabel(item)}</p><p className="text-sm">{item.effective_date.split("-").reverse().join("/")} · {accountLabel(item.account_id)}{item.source_month ? ` · referência ${item.source_month.slice(0, 7)}` : ""}{item.reversed ? " · Estornada" : ""}</p>{item.note && <p className="text-sm">{item.note}</p>}</div>
         <div className="flex items-center gap-3"><strong>{money(item.signed_amount)}</strong>{item.kind !== "reversal" && !item.reversed && <Button type="button" variant="outline" disabled={busy} onClick={() => void reverse(item)}>Estornar</Button>}</div>
       </div>)}</CardContent></Card>
     </>}

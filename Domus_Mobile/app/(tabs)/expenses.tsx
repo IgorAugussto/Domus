@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "@/components/RangeFilters";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { View, Text, FlatList, Pressable, ScrollView, ActivityIndicator } from "react-native";
 import dayjs from "dayjs";
@@ -69,6 +70,8 @@ const REVIEW_FILTER_OPTIONS = [
 ];
 
 export default function ExpensesScreen() {
+  const rangeFilters=useRangeFilters();
+  const matchesRange=rangeFilters.matches;
   const [amount, setAmount] = useState("");
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [plannedAccountId, setPlannedAccountId] = useState("");
@@ -309,6 +312,7 @@ export default function ExpensesScreen() {
   const filteredCosts = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("pt-BR");
     return costs.filter((cost) => {
+    if (!matchesRange(cost.startDate,cost.value)) return false;
       const transactionDate = dayjs(cost.purchaseAt ?? cost.startDate);
       const matchesSearch = !term || [cost.description, cost.category]
         .some((value) => value.toLocaleLowerCase("pt-BR").includes(term));
@@ -323,10 +327,10 @@ export default function ExpensesScreen() {
         || (reviewFilter === "REVIEWED" && !pendingReview);
       return matchesSearch && matchesPeriod && matchesCategory && matchesOrigin && matchesReview;
     });
-  }, [categoryFilter, costs, originFilter, periodFilter, reviewFilter, search]);
+  }, [categoryFilter, costs, originFilter, periodFilter, reviewFilter, search, matchesRange]);
 
-  const hasActiveFilters = Boolean(search || periodFilter !== "ALL" || categoryFilter !== "ALL" || originFilter !== "ALL" || reviewFilter !== "ALL");
-  const clearFilters = () => {
+  const hasActiveFilters = Boolean(rangeFilters.active || search || periodFilter !== "ALL" || categoryFilter !== "ALL" || originFilter !== "ALL" || reviewFilter !== "ALL");
+  const clearFilters = () => { rangeFilters.clear();
     setSearch("");
     setPeriodFilter("ALL");
     setCategoryFilter("ALL");
@@ -497,7 +501,7 @@ export default function ExpensesScreen() {
               {hasActiveFilters && <Button size="sm" variant="ghost" onPress={clearFilters}>Limpar filtros</Button>}
             </View>
           </CardHeader>
-          <CardContent className="gap-4">
+          <CardContent className="gap-4"><RangeFilters filters={rangeFilters} />
             <Input value={search} onChangeText={setSearch} placeholder="Buscar por estabelecimento ou categoria" returnKeyType="search" />
             <View className="gap-3">
               <Select value={periodFilter} onValueChange={setPeriodFilter} options={PERIOD_FILTER_OPTIONS} placeholder="Período" />

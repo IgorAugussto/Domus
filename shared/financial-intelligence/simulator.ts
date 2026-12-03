@@ -119,7 +119,7 @@ export function simulatePurchase(
             (i < financed % input.installments ? 1 : 0),
         ),
         due,
-        closingMonth: monthDate(statementMonth, 1),
+        closingMonth: due.slice(0, 7) + "-01",
       });
     }
   }

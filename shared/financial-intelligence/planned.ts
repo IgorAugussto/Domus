@@ -112,7 +112,9 @@ export function plannedFromSnapshot(snapshot: CapturedFinancialSnapshotV1, endDa
         if (row.frequency === 'One-time' && occurrence !== 0) continue;
         if (installment < 0 || installment >= duration) { warnings.add('Há compras de cartão com datas inconsistentes que precisam de revisão.'); continue; }
         const chargeDate = monthDate(month,purchase.day), closingDate = monthDate(month,card.closingDay);
-        const closingMonth = month + (chargeDate >= closingDate ? 1 : 0);
+        if (typeof card.dueDay !== 'number' || !Number.isInteger(card.dueDay) || card.dueDay < 1 || card.dueDay > 31) throw new Error('Vencimento desconhecido.');
+        const endMonth = month + (chargeDate >= closingDate ? 1 : 0);
+        const closingMonth = endMonth + (monthDate(endMonth,card.dueDay) <= monthDate(endMonth,card.closingDay) ? 1 : 0);
         const value = total === null ? standard : Math.floor(total / duration) + (installment < total % duration ? 1 : 0);
         const id = `${cardId}:${monthAt(closingMonth)}`, previous = statementTotals.get(id)?.value ?? 0;
         if (!Number.isSafeInteger(previous + value)) throw new Error('Fatura fora do limite seguro.');
@@ -137,9 +139,7 @@ export function plannedFromSnapshot(snapshot: CapturedFinancialSnapshotV1, endDa
     if (!card || typeof card.closingDay !== 'number' || typeof card.dueDay !== 'number' || !Number.isInteger(card.dueDay) || card.dueDay < 1 || card.dueDay > 31) {
       warnings.add('Há faturas sem vencimento configurado, não incluídas na previsão.'); continue;
     }
-    const closingDate = monthDate(month,card.closingDay);
-    let dueDate = monthDate(month,card.dueDay);
-    if (dueDate <= closingDate) dueDate = monthDate(month + 1,card.dueDay);
+    const dueDate = monthDate(month,card.dueDay);
     const sourceMonth = monthAt(month);
     items.push({ id:`statement:${cardId}:${sourceMonth}`,kind:'statement_due',sourceId:cardId,sourceMonth,
       date:dueDate,accountId:null,amount:value as Centavos });

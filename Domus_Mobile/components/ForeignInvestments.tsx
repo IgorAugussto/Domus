@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "@/components/RangeFilters";
 import { useCallback, useRef, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
@@ -82,6 +83,7 @@ function Field({
 }
 
 export function ForeignInvestments() {
+  const rangeFilters=useRangeFilters();
   const [data, setData] = useState<ForeignSnapshot | null>(null),
     [accounts, setAccounts] = useState<FinancialAccount[]>([]),
     [loading, setLoading] = useState(true),
@@ -639,13 +641,13 @@ export function ForeignInvestments() {
             <CardHeader>
               <CardTitle>Seus ativos no exterior</CardTitle>
             </CardHeader>
-            <CardContent className="gap-3">
+            <CardContent className="gap-3"><RangeFilters filters={rangeFilters} description="Filtrar pela data da avaliação e pelo valor atual (USD)." />{data.assets.length>0 && !data.assets.some(asset=>rangeFilters.matches(asset.valuationDate,Number(asset.valueUsd))) && <Text className="text-slate-600 dark:text-slate-300">Nenhum ativo corresponde aos filtros.</Text>}
               {data.assets.length === 0 ? (
                 <Text className={muted}>
                   Você ainda não cadastrou ativos no exterior.
                 </Text>
               ) : (
-                data.assets.map((asset) => (
+                data.assets.filter(asset=>rangeFilters.matches(asset.valuationDate,Number(asset.valueUsd))).map((asset) => (
                   <View
                     className="gap-2 rounded-xl border border-border p-3 dark:border-borderDark"
                     key={asset.id}

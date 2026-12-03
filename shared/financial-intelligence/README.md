@@ -17,3 +17,15 @@ Para executar os testes isolados a partir da raiz do repositório, com as depend
 DOMUS_FINANCIAL_TEST_MODULE=/tmp/domus-phase-e-test/index.js node --test shared/financial-intelligence/test.cjs
 PGLITE_MODULE=/tmp/domus-phase-e-pg/node_modules/@electric-sql/pglite/dist/index.js DOMUS_FINANCIAL_TEST_MODULE=/tmp/domus-phase-e-test/index.js node supabase/tests/financial_snapshot.mjs
 ```
+
+## Leitura mensal da projeção
+
+`summarizeCashForecast` agrupa somente os fluxos ainda pendentes por data efetiva prevista. O primeiro mês começa na data do retrato; meses sem eventos carregam o saldo anterior. A tabela separa entradas, saídas cadastradas e orçamento adicional; seu último saldo coincide com a projeção acumulada. O menor saldo continua sendo calculado por evento, com saídas antes das entradas no mesmo dia.
+
+`buildCashForecast` aceita um terceiro argumento opcional com orçamento em centavos: `currentMonth` (restante deste mês) e `futureMonth` (cada mês seguinte). São hipóteses temporárias, sem persistência ou criação de despesas. Para uma margem conservadora, o primeiro é lançado na data do retrato e os demais no primeiro dia dos meses futuros. Devem representar apenas gastos ainda não cadastrados. Sem orçamento, gastos cotidianos futuros não são estimados automaticamente. O mesmo orçamento participa do cenário sem receitas e dos testes de estresse.
+
+Teste adicional, com os módulos TypeScript previamente compilados:
+
+```sh
+DOMUS_FINANCIAL_TEST_MODULE=/tmp/domus-cash-summary/index.js DOMUS_FORECAST_TEST_MODULE=/tmp/domus-cash-summary/forecast.js node --test shared/financial-intelligence/forecast-summary.test.cjs
+```

@@ -6,8 +6,8 @@ import {
   ShieldAlert,
   Wallet,
 } from "lucide-react";
-import { buildCashForecast } from "../../../../shared/financial-intelligence/forecast";
-import { type CapturedFinancialSnapshotV1 } from "../../../../shared/financial-intelligence";
+import { buildCashForecast, summarizeCashForecast } from "../../../../shared/financial-intelligence/forecast";
+import { parseCentavos, type Centavos, type CapturedFinancialSnapshotV1 } from "../../../../shared/financial-intelligence";
 import { type CashProjectionEntry } from "../../../../shared/financial-intelligence/cashflow";
 import { financialAccountService } from "../service/financialAccountService";
 import { Button } from "../ui-components/button";
@@ -27,6 +27,7 @@ function entryName(
   snapshot: CapturedFinancialSnapshotV1,
   entry: CashProjectionEntry,
 ) {
+  if (entry.sourceId === "budget-estimate") return "Orçamento de gastos adicionais";
   const items =
     entry.kind === "income_expected"
       ? snapshot.sources.incomes
@@ -52,6 +53,16 @@ function accountName(snapshot: CapturedFinancialSnapshotV1, id: string) {
   return account ? `${account.name} · ${account.holder}` : "Conta";
 }
 export function CashForecastCard() {
+  const [currentBudget,setCurrentBudget]=useState("");
+  const [monthlyBudget,setMonthlyBudget]=useState("");
+  const [budget,setBudget]=useState<{currentMonth:Centavos;futureMonth:Centavos}|undefined>();
+  const [budgetError,setBudgetError]=useState("");
+  const applyBudget=()=>{
+    const parse=(value:string)=>parseCentavos((value.trim()||"0").replace(/\s/g,"").replace(/\.(?=.*[,])/g,"").replace(",","."));
+    const currentMonth=parse(currentBudget),futureMonth=parse(monthlyBudget);
+    if(currentMonth===null||futureMonth===null||currentMonth<0||futureMonth<0){setBudgetError("Informe valores não negativos com até duas casas decimais.");return;}
+    setBudget({currentMonth,futureMonth});setBudgetError("");setStress(null);
+  };
   const [snapshot, setSnapshot] = useState<CapturedFinancialSnapshotV1 | null>(
       null,
     ),
@@ -78,12 +89,13 @@ export function CashForecastCard() {
   }, []);
   let forecast: ReturnType<typeof buildCashForecast> | null = null;
   try {
-    if (snapshot) forecast = buildCashForecast(snapshot);
+    if (snapshot) forecast = buildCashForecast(snapshot, undefined, budget);
   } catch {
     /* Show unavailable state. */
   }
   const projected = forecast?.withIncome,
     without = forecast?.withoutIncome;
+  const months=projected && snapshot && forecast ? summarizeCashForecast(projected,snapshot.referenceDate,forecast.endDate) : [];
   const simulateStress = () => {
     try {
       if (!snapshot) return;
@@ -95,7 +107,7 @@ export function CashForecastCard() {
         buildCashForecast(snapshot, {
           incomeReductionPercent,
           expenseIncreasePercent,
-        }),
+        }, budget),
       );
       setStressError("");
     } catch {
@@ -138,61 +150,24 @@ export function CashForecastCard() {
               <span aria-hidden="true">·</span>
               <span>Estimativa parcial</span>
             </div>
+            <p className="text-sm text-muted-foreground">Saldo atual + recebimentos pendentes − pagamentos pendentes. Valores já movimentados não são somados novamente.</p>
             <div className="grid gap-3 md:grid-cols-3">
-              <div className="rounded-xl border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Wallet size={16} />
-                  Saldo registrado hoje
-                </div>
-                <p className="mt-2 text-xl font-bold">
-                  {money(projected.initialBalance)}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Valor já registrado nas contas
-                </p>
-              </div>
-              <div className="rounded-xl border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <ArrowDownRight size={16} />
-                  Após despesas
-                </div>
-                <p
-                  className="mt-2 text-xl font-bold"
-                  style={{ color: "var(--financial-danger)" }}
-                >
-                  {money(without.projectedBalance)}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Sem somar receitas futuras
-                </p>
-              </div>
-              <div className="rounded-xl border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <ArrowUpRight size={16} />
-                  Com receitas previstas
-                </div>
-                <p
-                  className="mt-2 text-xl font-bold"
-                  style={{ color: "var(--financial-income)" }}
-                >
-                  {money(projected.projectedBalance)}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Acumulado estimado até {date(forecast!.endDate)}
-                </p>
-              </div>
+              {[{label:"Saldo atual nas contas",value:projected.initialBalance,help:"Dinheiro registrado hoje",tone:"trust",icon:Wallet},{label:"Saldo previsto no fim deste mês",value:months[0]?.closing??projected.initialBalance,help:`Até o fim de ${months[0]?.month.split("-").reverse().join("/")} · com receitas previstas`,tone:"income",icon:ArrowUpRight},{label:"Menor saldo previsto",value:projected.minimumBalance,help:`Em ${date(projected.minimumDate)} · dentro do período`,tone:"investment",icon:ArrowDownRight}].map(({label,value,help,tone,icon:Icon})=><div key={label} className="rounded-xl border border-t-[3px] p-4 shadow-sm" style={{borderTopColor:`var(--financial-${value<0?"danger":tone})`,background:`linear-gradient(135deg, color-mix(in srgb, var(--financial-${value<0?"danger":tone}) 9%, var(--card)), var(--card))`}}><div className="flex items-center gap-2 text-sm text-muted-foreground"><span className="rounded-lg p-2" style={{color:`var(--financial-${value<0?"danger":tone})`,background:`color-mix(in srgb, var(--financial-${value<0?"danger":tone}) 14%, transparent)`}}><Icon size={17}/></span>{label}</div><p className="mt-2 text-xl font-bold" style={{color:`var(--financial-${value<0?"danger":tone})`}}>{money(value)}</p><p className="mt-1 text-xs text-muted-foreground">{help}</p></div>)}
             </div>
-            <div
-              className="rounded-xl p-3 text-sm"
-              style={{ background: "var(--financial-trust-light)" }}
-            >
-              <strong>
-                Menor saldo estimado com receitas:{" "}
-                {money(projected.minimumBalance)}
-              </strong>{" "}
-              em {date(projected.minimumDate)}. Entradas e saídas no mesmo dia
-              são simuladas com as saídas primeiro.
+            <div className="rounded-xl border-l-4 p-4 text-sm space-y-2" style={{borderLeftColor:"var(--financial-investment)",background:"color-mix(in srgb, var(--financial-investment) 7%, var(--card))"}}>
+              <p><strong>Gastos cotidianos futuros podem estar faltando.</strong> O cálculo usa somente o que está cadastrado e o orçamento adicional informado abaixo. O saldo previsto não é dinheiro livre para gastar.</p>
+              <p>Parcelas, faturas, recorrências e despesas avulsas cadastradas estão em “Saídas cadastradas”. Novas compras de mercado, combustível e outros gastos não são repetidas automaticamente. Aportes e resgates de investimentos não entram na estimativa. Pendências vencidas ou sem data podem ficar de fora; confira os avisos abaixo.</p>
+              <p>No mesmo dia, simulamos as saídas antes das receitas; o menor saldo pode ocorrer antes de um recebimento do próprio dia.</p>
             </div>
+            <details className="rounded-xl border p-3 text-sm">
+              <summary className="cursor-pointer font-semibold">Estimar gastos adicionais ainda não cadastrados</summary>
+              <p className="mt-2 text-muted-foreground">Informe apenas o que ainda não aparece nas saídas cadastradas, para evitar duplicidade. Orçamento temporário desta tela. Por prudência, o restante deste mês sai hoje e o valor dos próximos meses sai no primeiro dia de cada mês.</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2"><label>Restante deste mês (R$)<Input inputMode="decimal" value={currentBudget} onChange={e=>setCurrentBudget(e.target.value)} placeholder="0,00"/></label><label>Cada mês seguinte (R$)<Input inputMode="decimal" value={monthlyBudget} onChange={e=>setMonthlyBudget(e.target.value)} placeholder="0,00"/></label></div>
+              <Button type="button" className="mt-3" onClick={applyBudget}>Aplicar orçamento à projeção</Button>{budget && <Button type="button" variant="outline" onClick={()=>{setBudget(undefined);setCurrentBudget("");setMonthlyBudget("");setBudgetError("");setStress(null);}}>Remover orçamento</Button>}{budgetError&&<p role="alert">{budgetError}</p>}
+            </details>
+            <div><h3 className="font-semibold" style={{color:"var(--financial-trust)"}}>Evolução mês a mês</h3><p className="text-xs text-muted-foreground">O mês atual considera apenas o período a partir de hoje. Entradas são previstas, não garantidas.</p><div className="overflow-x-auto"><table className="mt-3 w-full text-sm text-right"><thead style={{background:"var(--financial-trust-light)",color:"var(--financial-trust)"}}><tr><th className="p-2 text-left">Mês</th><th className="p-2">Saldo inicial</th><th className="p-2">Entradas previstas</th><th className="p-2">Saídas cadastradas</th><th className="p-2">Gastos adicionais</th><th className="p-2">Saldo final previsto</th></tr></thead><tbody>{months.map(row=><tr key={row.month} className="border-t"><th className="p-2 text-left font-normal">{row.month.split("-").reverse().join("/")}</th><td className="p-2">{money(row.opening)}</td><td className="p-2 font-medium" style={{color:"var(--financial-income)"}}>{money(row.income)}</td><td className="p-2" style={{color:"var(--financial-danger)"}}>{money(row.commitments)}</td><td className="p-2" style={{color:"var(--financial-investment)"}}>{budget?money(row.budget):"Não estimados"}</td><td className="p-2 font-semibold" style={{color:row.closing<0?"var(--financial-danger)":"var(--financial-income)",background:row.closing<0?"var(--financial-danger-light)":"var(--financial-income-light)"}}>{money(row.closing)}</td></tr>)}</tbody></table></div></div>
+            <p className="text-sm">Saldo previsto em {date(forecast!.endDate)}: <strong>{money(projected.projectedBalance)}</strong>. Depende de receber as receitas e de cadastrar ou estimar todos os gastos.</p>
+            <details className="rounded-xl border p-3 text-sm"><summary className="cursor-pointer font-semibold">Cenário sem novos recebimentos</summary><p className="mt-2">Se nenhuma receita futura entrar, o saldo ao fim do período seria {money(without.projectedBalance)}, pagando as saídas previstas{budget?" e o orçamento adicional":""}. É uma hipótese de segurança, não a previsão principal.</p></details>
             <div>
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className="font-semibold">Próximos lançamentos</h3>

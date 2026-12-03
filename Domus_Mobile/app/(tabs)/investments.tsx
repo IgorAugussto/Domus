@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "@/components/RangeFilters";
 import { normalizeMoney } from "../../services/financialAccountService";
 import { ForeignInvestments } from "../../components/ForeignInvestments";
 import { useState, useEffect } from "react";
@@ -33,6 +34,7 @@ const TYPE_OPTIONS = [
 ];
 
 export default function InvestmentsScreen() {
+  const rangeFilters=useRangeFilters();
   const [region, setRegion] = useState<"brasil" | "exterior">("brasil");
   const [showAdd, setShowAdd] = useState(false);
   const [amount, setAmount] = useState("");
@@ -305,7 +307,7 @@ export default function InvestmentsScreen() {
               <CardHeader>
                 <CardTitle>Investimentos Recentes</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent><RangeFilters filters={rangeFilters} />{investments.length>0 && !investments.some(item=>rangeFilters.matches(item.startDate,item.value)) && <Text className="text-slate-600 dark:text-slate-300">Nenhum investimento corresponde aos filtros.</Text>}
                 {investmentLoading ? (
                   <Text className="text-cardForeground dark:text-cardForegroundDark">
                     Carregando investimentos...
@@ -320,7 +322,7 @@ export default function InvestmentsScreen() {
                   </Text>
                 ) : (
                   <FlatList
-                    data={investments}
+                    data={investments.filter(item=>rangeFilters.matches(item.startDate,item.value))}
                     keyExtractor={(item) => String(item.id)}
                     scrollEnabled={false}
                     ItemSeparatorComponent={() => <View className="h-3" />}

@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "./RangeFilters";
 import { normalizeMoney } from "../service/financialAccountService";
 import { ForeignInvestments } from "./ForeignInvestments";
 // src/components/InvestmentsPage.tsx
@@ -29,6 +30,7 @@ import { investmentTypeLabels } from "../utils/labels/investmentTypeLabels";
 import { investmentDescriptionLabel } from "../utils/labels/investmentDescriptionLabel";
 
 export default function InvestmentsPage() {
+  const rangeFilters=useRangeFilters();
   const [region, setRegion] = useState<"brasil" | "exterior">("brasil");
   const [amount, setAmount] = useState("");
   const [type, setType] = useState("");
@@ -407,7 +409,7 @@ export default function InvestmentsPage() {
                 Investimentos cadastrados
               </CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent><RangeFilters filters={rangeFilters} />{investments.length>0 && !investments.some(item=>rangeFilters.matches(item.startDate,item.value)) && <p className="text-sm text-muted-foreground">Nenhum investimento corresponde aos filtros.</p>}
               {investmentLoading ? (
                 <p>Carregando investimentos...</p>
               ) : investmentError ? (
@@ -421,7 +423,7 @@ export default function InvestmentsPage() {
                 </p>
               ) : (
                 <ul className="space-y-3">
-                  {investments.map((inc) => (
+                  {investments.filter(item=>rangeFilters.matches(item.startDate,item.value)).map((inc) => (
                     <li
                       key={inc.id}
                       className="p-3 rounded-lg border"

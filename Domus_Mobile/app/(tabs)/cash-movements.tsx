@@ -19,7 +19,7 @@ const errorMessage = (error: unknown) => typeof error === "object" && error !== 
 const kindOptions = [{ value: "income", label: "Recebimento de receita" }, { value: "expense", label: "Pagamento de despesa" }, { value: "statement", label: "Pagamento de fatura" }];
 
 export default function CashMovementsScreen() {
-  const params = useLocalSearchParams<{ kind?: string; source?: string; month?: string }>();
+  const params = useLocalSearchParams<{ kind?: string; source?: string; month?: string; date?:string; account?:string; amount?:string }>();
   const initialParams = useRef(params);
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
@@ -30,11 +30,11 @@ export default function CashMovementsScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<CashKind>(params.kind === "statement" ? "statement" : params.kind === "expense" ? "expense" : "income");
-  const [account, setAccount] = useState("");
+  const [account, setAccount] = useState(initialParams.current.account ?? "");
   const [source, setSource] = useState(params.source ?? "");
   const [month, setMonth] = useState(() => params.month ?? today().slice(0, 7));
-  const [date, setDate] = useState(today);
-  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(initialParams.current.date ?? today());
+  const [amount, setAmount] = useState(initialParams.current.amount ?? "");
   const [note, setNote] = useState("");
   const [expectedAmount, setExpectedAmount] = useState("");
   const expectedKey = useRef(newRequestKey());
@@ -89,6 +89,7 @@ export default function CashMovementsScreen() {
     { text: "Estornar", style: "destructive", onPress: async () => { setBusy(true); const key = reverseKeys.current[item.movement_id] ?? newRequestKey(); reverseKeys.current[item.movement_id] = key; try { await cashMovementService.reverse(item.movement_id, key); if (await load()) Alert.alert("Movimentação estornada"); } catch (error) { Alert.alert("Não foi possível estornar", errorMessage(error)); } finally { setBusy(false); } } },
   ]);
   const labels: Record<CashMovement["kind"], string> = { income: "Recebimento", expense: "Pagamento de despesa", statement: "Pagamento de fatura", reversal: "Estorno" };
+  const accountLabel = (accountId: number) => { const account = accounts.find(value => value.account_id === accountId); return account ? [account.name, account.holder_name].filter(Boolean).join(" · ") : "Conta"; };
   const sourceLabel = (item: CashMovement) => {
     if (item.kind === "income") return incomes.find(value => Number(value.id) === item.income_id)?.description ?? "Receita";
     if (item.kind === "expense") return costs.find(value => value.id === item.outgoing_id)?.description ?? "Despesa";
@@ -116,7 +117,7 @@ export default function CashMovementsScreen() {
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Últimas 200 movimentações</CardTitle></CardHeader><CardContent className="gap-3">{movements.length === 0 ? <Text className="text-cardForeground dark:text-cardForegroundDark">Nenhuma movimentação registrada.</Text> : movements.map(item => <View key={item.movement_id} className="gap-2 rounded-xl border border-border p-3 dark:border-borderDark">
         <Text className="font-semibold text-cardForeground dark:text-cardForegroundDark">{labels[item.kind]} · {sourceLabel(item)}</Text>
-        <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">{item.effective_date.split("-").reverse().join("/")} · {accounts.find(a => a.account_id === item.account_id)?.name ?? "Conta"}{item.source_month ? ` · referência ${item.source_month.slice(0, 7)}` : ""}{item.reversed ? " · Estornada" : ""}</Text>
+        <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">{item.effective_date.split("-").reverse().join("/")} · {accountLabel(item.account_id)}{item.source_month ? ` · referência ${item.source_month.slice(0, 7)}` : ""}{item.reversed ? " · Estornada" : ""}</Text>
         <Text className="font-bold text-cardForeground dark:text-cardForegroundDark">{money(item.signed_amount)}</Text>
         {item.note && <Text className="text-cardForeground dark:text-cardForegroundDark">{item.note}</Text>}
         {item.kind !== "reversal" && !item.reversed && <Button variant="outline" disabled={busy} onPress={() => reverse(item)}>Estornar</Button>}
