@@ -1,3 +1,5 @@
+import { RangeFilters, useRangeFilters } from "./RangeFilters";
+import { QuickMovementButton } from "./QuickMovementButton";
 // src/components/IncomePage.tsx
 import React, { useState, useEffect } from "react";
 import { Button } from "../ui-components/button";
@@ -26,13 +28,19 @@ import { FeedbackToast } from "./FeedbackToast";
 import { incomeCategoryLabels } from "../utils/labels/incomeCategoryLabels";
 import { incomeDescriptionLabel } from "../utils/labels/incomeDescriptionLabel";
 import { frequencyLabels } from "../utils/labels/frequencyLabels";
+import { cashMovementService } from "../service/cashMovementService";
+
+const currentYearMonth = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(new Date());
+const isSalary = (category: string) => ["salary", "salario"].includes(category.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR"));
 
 export default function IncomePage() {
+  const rangeFilters=useRangeFilters();
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
   const [incomes, setIncomes] = useState<Income[]>([]);
+  const [settledIncomeIds, setSettledIncomeIds] = useState<Set<string>>(new Set());
   const [frequency, setFrequency] = useState("");
   const [autoFilled, setAutoFilled] = useState(false);
   const [selectedIncome, setSelectedIncome] = useState<Income | null>(null);
@@ -77,6 +85,20 @@ export default function IncomePage() {
   const loadIncomes = async () => {
     try {
       const data = await incomeService.getAll();
+      const month = currentYearMonth();
+      const settled = await Promise.all(data.filter((income) => !isSalary(income.category) && income.id).map(async (income) => {
+        const targetMonth = income.frequency === "Monthly" ? month : income.startDate.slice(0, 7);
+        const inRange = targetMonth >= income.startDate.slice(0, 7) && (!income.endDate || targetMonth <= income.endDate.slice(0, 7));
+        if (!inRange) return null;
+        try {
+          const [expected, received] = await Promise.all([
+            cashMovementService.incomeExpected(Number(income.id), targetMonth),
+            cashMovementService.sourceTotal("income", Number(income.id), targetMonth),
+          ]);
+          return Math.round(Number(received) * 100) >= Math.round(Number(expected) * 100) ? income.id ?? null : null;
+        } catch { return null; }
+      }));
+      setSettledIncomeIds(new Set(settled.filter((id): id is string => id !== null)));
       setIncomes(data);
     } catch (err) {
       console.error("Erro ao carregar incomes:", err);
@@ -135,7 +157,7 @@ export default function IncomePage() {
       setShowDelete(false);
     } catch (error) {
       console.error("Erro ao deletar income:", error);
-      alert("Erro ao deletar renda.");
+      setToast({ message: typeof error === "object" && error !== null && "code" in error && error.code === "23503" ? "Esta receita possui recebimentos ou ajustes de previsão e não pode ser excluída." : "Não foi possível excluir a receita.", type: "error" });
     }
   };
 
@@ -154,6 +176,8 @@ export default function IncomePage() {
   };
 
   const filteredIncomes = incomes.filter((income) => {
+    if (!rangeFilters.matches(income.startDate,income.value)) return false;
+    if (!isSalary(income.category) && income.id && settledIncomeIds.has(income.id)) return false;
     const term = search.trim().toLocaleLowerCase("pt-BR");
     const dateValue = new Date(`${income.startDate}T00:00:00`);
     const now = new Date();
@@ -204,7 +228,7 @@ export default function IncomePage() {
         </CardHeader>
 
         <CardContent>
-          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
+          <RangeFilters filters={rangeFilters} /><div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
             <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar descrição ou categoria" />
             <Select value={periodFilter} onValueChange={setPeriodFilter}><SelectTrigger><SelectValue placeholder="Período" /></SelectTrigger><SelectContent><SelectItem value="ALL">Todo o período</SelectItem><SelectItem value="CURRENT_MONTH">Este mês</SelectItem><SelectItem value="PREVIOUS_MONTH">Mês anterior</SelectItem></SelectContent></Select>
             <Select value={categoryFilter} onValueChange={setCategoryFilter}><SelectTrigger><SelectValue placeholder="Categoria" /></SelectTrigger><SelectContent><SelectItem value="ALL">Todas as categorias</SelectItem><SelectItem value="Salary">Salário</SelectItem><SelectItem value="Freelance">Freelance</SelectItem><SelectItem value="Bonus">Bônus</SelectItem><SelectItem value="Investment">Investimento</SelectItem><SelectItem value="Gift">Presente</SelectItem><SelectItem value="Other">Outros</SelectItem></SelectContent></Select>
@@ -370,6 +394,8 @@ export default function IncomePage() {
                       <strong style={{ color: "var(--financial-income)" }}>
                         ${inc.value}
                       </strong>
+
+                      <QuickMovementButton kind="income" sourceId={Number(inc.id)} month={inc.frequency === "Monthly" ? currentYearMonth() : inc.startDate.slice(0,7)} total={inc.value} description={inc.description} onSaved={loadIncomes} />
 
                       <button
                         type="button"

@@ -1,3 +1,4 @@
+import { QuickMovementButton } from "./QuickMovementButton";
 // =====================================================================
 // Payments.tsx — Aba "Pagamentos"
 // =====================================================================
@@ -11,6 +12,7 @@ import {
 } from "../ui-components/card";
 import { FeedbackToast } from "../components/FeedbackToast";
 import { paymentStatusService, type PaymentMonthItem } from "../service/paymentStatusService";
+import { creditCardService, type CreditCard } from "../service/creditCardService";
 
 export type PaymentType = "Cartão de Crédito" | "Boleto";
 
@@ -64,10 +66,10 @@ function addMonths(ym: string, delta: number): string {
 
 function PaymentRow({
   item,
-  onToggle,
+  month, onSaved,
 }: {
   item: PaymentMonthItem;
-  onToggle: (outgoingId: number, paid: boolean) => void;
+  month:string; onSaved:()=>Promise<void>;
 }) {
   const config = PAYMENT_CONFIG[item.paymentType] ?? PAYMENT_CONFIG["Cartão de Crédito"];
 
@@ -114,17 +116,10 @@ function PaymentRow({
           }`}
           style={{ color: item.paid ? "var(--financial-success)" : config.accentVar }}
         >
-          {item.paid ? "Pago" : "Pendente"}
+          {item.paymentType === "Cartão de Crédito" && item.hasCashMovements ? (item.paid ? "Fatura paga" : "Fatura parcial") : item.hasCashMovements ? (item.paid ? "Pago pela conta" : item.cashPaid > 0 ? `Parcial: R$ ${item.cashPaid.toFixed(2)}` : "Estornado") : item.paid ? "Marcado (sem conta)" : "Pendente"}
         </span>
 
-        <button
-          type="button"
-          title={item.paid ? "Marcar como pendente" : "Marcar como pago"}
-          onClick={() => onToggle(item.outgoingId, !item.paid)}
-          className="cursor-pointer transition-opacity hover:opacity-70"
-        >
-          {item.paid ? "↩️" : "✅"}
-        </button>
+        {item.paymentType !== "Cartão de Crédito" && <QuickMovementButton kind="expense" sourceId={item.outgoingId} month={month} total={item.value} description={item.description} onSaved={onSaved} />}
       </div>
     </li>
   );
@@ -135,11 +130,15 @@ function PaymentRow({
 export function Payments() {
   const [yearMonth, setYearMonth] = useState<string>(getCurrentYearMonth());
   const [payments, setPayments] = useState<PaymentMonthItem[]>([]);
+  const [cards, setCards] = useState<CreditCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "PAID">("ALL");
   const [hoveredFilter, setHoveredFilter] = useState<string | null>(null);
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
+  const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set());
+
+  const refresh = async () => { setPayments(await paymentStatusService.getByMonth(yearMonth)); };
 
   const currentYearMonth = getCurrentYearMonth();
   const isCurrentMonth = yearMonth === currentYearMonth;
@@ -155,55 +154,34 @@ export function Payments() {
   }, [yearMonth]);
 
   useEffect(() => {
+    creditCardService.getAll().then(setCards).catch(() => setCards([]));
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 3000);
     return () => clearTimeout(timer);
   }, [toast]);
 
   // ── Toggle individual por mês ──
-  const handleToggle = async (outgoingId: number, paid: boolean) => {
-    try {
-      const updated = await paymentStatusService.toggle(outgoingId, yearMonth, paid);
-      setPayments((prev) =>
-        prev.map((p) => (p.outgoingId === outgoingId ? { ...p, paid: updated.paid } : p))
-      );
-      setToast({
-        message: paid ? "Marcado como pago!" : "Marcado como pendente.",
-        type: "success",
-      });
-    } catch {
-      setToast({ message: "Erro ao atualizar pagamento.", type: "error" });
-    }
-  };
-
-  // ── Pagar todos do mês ──
-  const handlePayAll = async () => {
-    const pending = payments.filter((p) => !p.paid);
-    if (pending.length === 0) return;
-    try {
-      await Promise.all(
-        pending.map((p) => paymentStatusService.toggle(p.outgoingId, yearMonth, true))
-      );
-      setPayments((prev) => prev.map((p) => ({ ...p, paid: true })));
-      setToast({ message: "Todos os pagamentos do mês marcados como pagos!", type: "success" });
-    } catch {
-      setToast({ message: "Erro ao atualizar pagamentos.", type: "error" });
-    }
-  };
-
   // ── Filtra por status ──
   const filtered = useMemo(() => {
-    if (filterStatus === "PENDING") return payments.filter((p) => !p.paid);
-    if (filterStatus === "PAID") return payments.filter((p) => p.paid);
-    return payments;
+    const nonCard = payments.filter((p) => p.paymentType !== "Cartão de Crédito");
+    const cardItems = payments.filter((p) => p.paymentType === "Cartão de Crédito");
+    const groups = new Map<number | undefined, PaymentMonthItem[]>();
+    for (const item of cardItems) groups.set(item.creditCardId, [...(groups.get(item.creditCardId) ?? []), item]);
+    const keep = (items: PaymentMonthItem[]) => filterStatus === "PENDING" ? items.some((p) => !p.paid) : filterStatus === "PAID" ? items.some((p) => p.paid) : items.length > 0;
+    return {
+      nonCard: filterStatus === "PENDING" ? nonCard.filter((p) => !p.paid) : filterStatus === "PAID" ? nonCard.filter((p) => p.paid) : nonCard,
+      cards: [...groups.entries()].map(([id, items]) => ({ id, items })).filter((group) => keep(group.items)),
+    };
   }, [payments, filterStatus]);
 
   // ── Totais ──
   const grandTotal = payments.reduce((acc, p) => acc + Number(p.value), 0);
-  const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Number(p.value), 0);
+  const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Math.max(0, Number(p.value) - p.cashPaid), 0);
   const paidTotal = grandTotal - pendingTotal;
   const paidCount = payments.filter((p) => p.paid).length;
-  const allPaid = payments.length > 0 && paidCount === payments.length;
 
   const filterOptions: {
     key: "ALL" | "PENDING" | "PAID";
@@ -213,7 +191,7 @@ export function Payments() {
   }[] = [
     { key: "ALL",     label: "Todos",     activeColor: "var(--financial-trust)",   activeBg: "rgba(59,130,246,0.18)"  },
     { key: "PENDING", label: "Pendentes", activeColor: "var(--financial-danger)",  activeBg: "rgba(239,68,68,0.18)"   },
-    { key: "PAID",    label: "Pagos",     activeColor: "var(--financial-success)", activeBg: "rgba(16,185,129,0.18)"  },
+    { key: "PAID",    label: "Pagos / marcados",     activeColor: "var(--financial-success)", activeBg: "rgba(16,185,129,0.18)"  },
   ];
 
   if (loading) {
@@ -351,7 +329,7 @@ export function Payments() {
         {[
           { label: "Total Geral", value: grandTotal,   colorVar: "var(--card-foreground)",  emoji: "📊", borderColor: "var(--border)"          },
           { label: "Pendente",    value: pendingTotal, colorVar: "var(--financial-danger)",  emoji: "⏳", borderColor: "rgba(239,68,68,0.3)"     },
-          { label: "Pago",        value: paidTotal,    colorVar: "var(--financial-success)", emoji: "✅", borderColor: "rgba(16,185,129,0.3)"    },
+          { label: "Pago ou marcado",        value: paidTotal,    colorVar: "var(--financial-success)", emoji: "✅", borderColor: "rgba(16,185,129,0.3)"    },
         ].map((item) => (
           <div
             key={item.label}
@@ -369,6 +347,10 @@ export function Payments() {
         ))}
       </div>
 
+      <div className="rounded-lg border p-3 text-sm" style={{ borderColor: "var(--border)", color: "var(--card-foreground)" }}>
+        Use o check para confirmar o pagamento pela conta. As marcações antigas continuam identificadas como sem conta.
+      </div>
+
       {/* ── Lista de pagamentos do mês ── */}
       <Card style={{ borderColor: "var(--border)", background: "var(--card)" }}>
         <CardHeader className="pb-2">
@@ -376,25 +358,11 @@ export function Payments() {
             <CardTitle className="text-base" style={{ color: "var(--card-foreground)" }}>
               {formatYearMonth(yearMonth)}
               <span className="ml-2 text-xs font-normal" style={{ color: "var(--muted-foreground)" }}>
-                {paidCount}/{payments.length} pago{paidCount !== 1 ? "s" : ""}
+                {paidCount}/{payments.length} pago(s) ou marcado(s)
               </span>
             </CardTitle>
 
-            {/* Botão pagar todos — só aparece se houver pendentes */}
-            {!allPaid && payments.length > 0 && (
-              <button
-                type="button"
-                onClick={handlePayAll}
-                className="text-xs font-medium px-3 py-1.5 rounded-lg border transition-all duration-150 cursor-pointer hover:opacity-80"
-                style={{
-                  borderColor: "var(--financial-success)",
-                  color: "var(--financial-success)",
-                  background: "rgba(16,185,129,0.1)",
-                }}
-              >
-                ✅ Pagar todos do mês
-              </button>
-            )}
+
           </div>
 
           {/* Barra de progresso */}
@@ -420,19 +388,39 @@ export function Payments() {
                 Use ← e → para navegar entre os meses.
               </p>
             </div>
-          ) : filtered.length === 0 ? (
+          ) : filtered.nonCard.length === 0 && filtered.cards.length === 0 ? (
             <p className="text-center py-6 text-sm" style={{ color: "var(--muted-foreground)" }}>
               Nenhuma despesa encontrada para o filtro selecionado.
             </p>
           ) : (
             <ul className="space-y-2">
-              {filtered.map((item) => (
+              {filtered.nonCard.map((item) => (
                 <PaymentRow
                   key={item.outgoingId}
                   item={item}
-                  onToggle={handleToggle}
+                  month={yearMonth} onSaved={refresh}
                 />
               ))}
+              {filtered.cards.map(({ id, items }) => {
+                const card = cards.find((entry) => entry.id === id);
+                const cardName = card ? `${card.nickname?.trim() || card.brand} •••• ${card.lastFourDigits}` : "Cartão de crédito";
+                const total = items.reduce((sum, item) => sum + Number(item.value), 0);
+                const paid = items.filter((item) => item.paid).length;
+                const groupKey = String(id ?? "unknown");
+                const expanded = expandedCards.has(groupKey);
+                return <li key={`card-${groupKey}`} className="rounded-lg border p-3" style={{ borderColor: "var(--border)", background: "var(--card)" }}>
+                  <div className="flex items-center gap-3">
+                    <button type="button" aria-expanded={expanded} aria-label={`${expanded ? "Recolher" : "Expandir"} compras de ${cardName}`} onClick={() => setExpandedCards((prev) => { const next = new Set(prev); if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey); return next; })} className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-left">
+                      <span className="min-w-0"><strong className="block truncate" style={{ color: "var(--card-foreground)" }}>{cardName}</strong><span className="text-xs" style={{ color: "var(--muted-foreground)" }}>Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s) · {expanded ? "⌃" : "⌄"}</span></span>
+                      <strong className="shrink-0" style={{ color: "var(--financial-danger)" }}>R$ {total.toFixed(2)}</strong>
+                    </button>
+                    <QuickMovementButton kind="statement" sourceId={card?.id ?? 0} month={yearMonth} total={total} description={`Fatura ${cardName}`} onSaved={refresh} />
+                  </div>
+                  {expanded && <ul className="mt-3 space-y-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+                    {items.map((item) => <PaymentRow key={item.outgoingId} item={item} month={yearMonth} onSaved={refresh} />)}
+                  </ul>}
+                </li>;
+              })}
             </ul>
           )}
         </CardContent>

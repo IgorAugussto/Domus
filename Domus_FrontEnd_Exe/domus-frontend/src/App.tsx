@@ -1,3 +1,5 @@
+import { IntelligencePage } from "./components/IntelligencePage";
+import TithePage from "./components/TithePage";
 // src/App.tsx
 import { Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
@@ -12,6 +14,8 @@ import { Payments } from "./components/Payments";
 import { CreditCardsPage } from "./components/CreditCardsPage";
 import { StatementReconciliationPage } from "./components/StatementReconciliationPage";
 import { NotificationReviewPage } from "./components/NotificationReviewPage";
+import { FinancialAccountsPage } from "./components/FinancialAccountsPage";
+import { CashMovementsPage } from "./components/CashMovementsPage";
 
 
 
@@ -25,8 +29,12 @@ export default function App() {
 
         {/* ROTAS PROTEGIDAS COM NAVEGAÇÃO */}
         <Route element={<PrivateLayout />}>
+          <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/accounts" element={<FinancialAccountsPage />} />
+          <Route path="/movements" element={<CashMovementsPage />} />
           <Route path="/income" element={<IncomePage />} />
+          <Route path="/tithe" element={<TithePage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
           <Route path="/investments" element={<InvestmentsPage />} />
           <Route path="/payments" element={<Payments />} />

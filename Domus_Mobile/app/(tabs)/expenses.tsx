@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { RangeFilters, useRangeFilters } from "@/components/RangeFilters";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { View, Text, FlatList, Pressable, ScrollView, ActivityIndicator } from "react-native";
 import dayjs from "dayjs";
 import * as DocumentPicker from "expo-document-picker";
@@ -14,10 +15,16 @@ import { EditEntityModal } from "@/components/EditEntityModal";
 import { DeleteConfirmModal } from "@/components/DeleteConfirmModal";
 import { FeedbackToast } from "@/components/FeedbackToast";
 import { costService, type Cost, type PaymentType } from "@/services/costService";
+import { creditCardService, type CreditCard } from "@/services/creditCardService";
+import { financialAccountService, type FinancialAccount } from "@/services/financialAccountService";
+import { newRequestKey } from "@/services/cashMovementService";
 import { statementService, type PickedStatementFile } from "@/services/statementService";
+import { formatInstallmentParts, splitInstallmentTotal } from "@/utils/installments";
 import { expenseCategoryLabels } from "@/utils/labels/expenseCategoryLabels";
 import { expenseDescriptionLabel } from "@/utils/labels/expenseDescriptionLabel";
 import { frequencyLabels } from "@/utils/labels/frequencyLabels";
+
+const formatCurrency = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const CATEGORY_OPTIONS = [
   { label: "Alimentação", value: "Food & Dining" },
@@ -33,11 +40,14 @@ const CATEGORY_OPTIONS = [
 const FREQUENCY_OPTIONS = [
   { label: "Único", value: "One-time" },
   { label: "Mensal", value: "Monthly" },
+  { label: "Anual", value: "Yearly" },
 ];
 
 const PAYMENT_TYPE_OPTIONS = [
   { label: "Cartão de Crédito", value: "Cartão de Crédito" },
   { label: "Boleto", value: "Boleto" },
+  { label: "Pix", value: "Pix" },
+  { label: "Débito", value: "Débito" },
 ];
 
 const PERIOD_FILTER_OPTIONS = [
@@ -60,12 +70,22 @@ const REVIEW_FILTER_OPTIONS = [
 ];
 
 export default function ExpensesScreen() {
+  const rangeFilters=useRangeFilters();
+  const matchesRange=rangeFilters.matches;
   const [amount, setAmount] = useState("");
+  const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
+  const [plannedAccountId, setPlannedAccountId] = useState("");
+  const [paidNow, setPaidNow] = useState(false);
+  const [savingExpense, setSavingExpense] = useState(false);
+  const immediateKey = useRef(newRequestKey());
+  const [amountMode, setAmountMode] = useState<"installment" | "total">("installment");
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [costs, setCosts] = useState<Cost[]>([]);
   const [frequency, setFrequency] = useState("");
+  const [creditCards, setCreditCards] = useState<CreditCard[]>([]);
+  const [creditCardId, setCreditCardId] = useState("");
   const [paymentType, setPaymentType] = useState<PaymentType | "">("");
   const [duration, setDuration] = useState("");
 
@@ -89,6 +109,8 @@ export default function ExpensesScreen() {
 
   useEffect(() => {
     loadCosts();
+    financialAccountService.list().then(setAccounts).catch(() => setToast({ message: "Não foi possível carregar as contas.", type: "error" }));
+    creditCardService.getAll().then(setCreditCards).catch(() => setToast({ message: "Não foi possível carregar os cartões.", type: "error" }));
   }, []);
 
   useEffect(() => {
@@ -165,32 +187,61 @@ export default function ExpensesScreen() {
       return;
     }
 
+    if (paymentType === "Cartão de Crédito" && !creditCardId) {
+      setToast({ message: "Selecione o cartão da compra.", type: "error" });
+      return;
+    }
+
+    const count = Number(duration);
+    const installments = frequency === "Monthly" && amountMode === "total" && count > 1 ? splitInstallmentTotal(amount, count) : null;
+    if (frequency === "Monthly" && amountMode === "total" && count > 1 && !installments) {
+      setToast({ message: "Informe um total válido com até duas casas decimais e ao menos um centavo por parcela.", type: "error" });
+      return;
+    }
+    if (frequency !== "One-time" && (!Number.isSafeInteger(count) || count < 1)) {
+      setToast({ message: "Informe uma duração inteira e positiva.", type: "error" });
+      return;
+    }
+    if (!paymentType || !frequency) { setToast({ message: "Selecione a frequência e o tipo de pagamento.", type: "error" }); return; }
+    if (paidNow && !plannedAccountId) { setToast({ message: "Selecione a conta do pagamento.", type: "error" }); return; }
+    if (paidNow && (frequency !== "One-time" || (paymentType !== "Pix" && paymentType !== "Débito"))) { setToast({ message: "O pagamento no cadastro é disponível para Pix ou débito únicos.", type: "error" }); return; }
+    setSavingExpense(true);
     try {
-      await costService.create({
+      if (paidNow && (paymentType === "Pix" || paymentType === "Débito")) {
+        await costService.createImmediate({ description: description || category, amount: Number(amount), date, category, paymentType, accountId: Number(plannedAccountId), requestKey: immediateKey.current });
+        immediateKey.current = newRequestKey();
+      } else await costService.create({
         description: description || category,
-        amount: Number(amount),
+        amount: installments?.first ?? Number(amount),
+        installmentTotal: installments?.total ?? null,
         startDate: date,
         category,
         frequency,
-        durationInMonths: frequency === "One-time" ? 1 : Number(duration),
+        durationInMonths: frequency === "One-time" ? 1 : frequency === "Yearly" ? count * 12 : count,
         paymentType: paymentType as PaymentType,
         paid: false,
+        creditCardId: paymentType === "Cartão de Crédito" ? Number(creditCardId) : undefined,
+        plannedAccountId: plannedAccountId ? Number(plannedAccountId) : null,
       });
 
       await loadCosts();
       setToast({ message: "Despesa salva com sucesso", type: "success" });
 
       setAmount("");
+      setAmountMode("installment");
       setCategory("");
       setDescription("");
       setPaymentType("");
+      setPlannedAccountId("");
+      setPaidNow(false);
+      setCreditCardId("");
       setFrequency("");
       setDuration("");
       setDate(dayjs().format("YYYY-MM-DD"));
     } catch (error) {
       console.error("Erro ao salvar despesa:", error);
-      setToast({ message: "Erro ao salvar despesa. Tente novamente.", type: "error" });
-    }
+      setToast({ message: typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : "Erro ao salvar despesa. Tente novamente.", type: "error" });
+    } finally { setSavingExpense(false); }
   };
 
   const handleDeleteCost = async () => {
@@ -201,7 +252,7 @@ export default function ExpensesScreen() {
       setShowDelete(false);
     } catch (error) {
       console.error("Erro ao deletar cost:", error);
-      setToast({ message: "Erro ao deletar despesa.", type: "error" });
+      setToast({ message: typeof error === "object" && error !== null && "code" in error && error.code === "23503" ? "Esta despesa possui movimentações e não pode ser excluída." : "Não foi possível excluir a despesa.", type: "error" });
     }
   };
 
@@ -214,7 +265,7 @@ export default function ExpensesScreen() {
       setEditingCost(null);
     } catch (error) {
       console.error("Erro ao editar cost:", error);
-      setToast({ message: "Erro ao editar despesa.", type: "error" });
+      setToast({ message: typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : "Não foi possível editar a despesa.", type: "error" });
     }
   };
 
@@ -261,6 +312,7 @@ export default function ExpensesScreen() {
   const filteredCosts = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("pt-BR");
     return costs.filter((cost) => {
+    if (!matchesRange(cost.startDate,cost.value)) return false;
       const transactionDate = dayjs(cost.purchaseAt ?? cost.startDate);
       const matchesSearch = !term || [cost.description, cost.category]
         .some((value) => value.toLocaleLowerCase("pt-BR").includes(term));
@@ -275,10 +327,10 @@ export default function ExpensesScreen() {
         || (reviewFilter === "REVIEWED" && !pendingReview);
       return matchesSearch && matchesPeriod && matchesCategory && matchesOrigin && matchesReview;
     });
-  }, [categoryFilter, costs, originFilter, periodFilter, reviewFilter, search]);
+  }, [categoryFilter, costs, originFilter, periodFilter, reviewFilter, search, matchesRange]);
 
-  const hasActiveFilters = Boolean(search || periodFilter !== "ALL" || categoryFilter !== "ALL" || originFilter !== "ALL" || reviewFilter !== "ALL");
-  const clearFilters = () => {
+  const hasActiveFilters = Boolean(rangeFilters.active || search || periodFilter !== "ALL" || categoryFilter !== "ALL" || originFilter !== "ALL" || reviewFilter !== "ALL");
+  const clearFilters = () => { rangeFilters.clear();
     setSearch("");
     setPeriodFilter("ALL");
     setCategoryFilter("ALL");
@@ -361,7 +413,7 @@ export default function ExpensesScreen() {
           </CardHeader>
           <CardContent className="gap-4">
             <View>
-              <Label>Valor</Label>
+              <Label>{frequency === "Monthly" ? (amountMode === "total" ? "Valor total da compra" : "Valor por mês") : "Valor"}</Label>
               <Input keyboardType="decimal-pad" placeholder="0.00" value={amount} onChangeText={setAmount} />
             </View>
 
@@ -381,6 +433,7 @@ export default function ExpensesScreen() {
                 value={frequency}
                 onValueChange={(v) => {
                   setFrequency(v);
+                  setPaidNow(v === "One-time" && (paymentType === "Pix" || paymentType === "Débito"));
                   setDuration(v === "One-time" ? "1" : "");
                 }}
                 options={FREQUENCY_OPTIONS}
@@ -388,19 +441,40 @@ export default function ExpensesScreen() {
               />
             </View>
 
+            {frequency === "Monthly" && (
+              <View>
+                <Label>O valor informado é</Label>
+                <Select value={amountMode} onValueChange={(value) => setAmountMode(value as "installment" | "total")} options={[{ label: "Valor de cada parcela", value: "installment" }, { label: "Valor total da compra", value: "total" }]} />
+              </View>
+            )}
+            {frequency === "Monthly" && amount && Number(duration) > 1 ? (() => {
+              const split = amountMode === "total" ? splitInstallmentTotal(amount, Number(duration)) : null;
+              return <Text className="text-cardForeground dark:text-cardForegroundDark">{amountMode === "total" ? (split ? `Total: ${formatCurrency(split.total)} · ${formatInstallmentParts(split.total, Number(duration))}` : "Informe um total válido para calcular as parcelas.") : `Total previsto: ${formatCurrency(Number(amount) * Number(duration))} · ${duration} × ${formatCurrency(Number(amount))} por mês`}</Text>;
+            })() : null}
+
             <View>
               <Label>Tipo de Pagamento</Label>
               <Select
                 value={paymentType}
-                onValueChange={(v) => setPaymentType(v as PaymentType)}
+                onValueChange={(v) => { setPaymentType(v as PaymentType); setPaidNow(frequency === "One-time" && (v === "Pix" || v === "Débito")); if (v !== "Cartão de Crédito") setCreditCardId(""); }}
                 options={PAYMENT_TYPE_OPTIONS}
                 placeholder="Selecionar tipo de pagamento"
               />
             </View>
 
+            {paymentType === "Cartão de Crédito" && (
+              <View>
+                <Label>Cartão</Label>
+                {creditCards.length ? <Select value={creditCardId} onValueChange={setCreditCardId} options={creditCards.map((card) => ({ value: String(card.id), label: `${card.nickname || card.brand} •••• ${card.lastFourDigits}` }))} placeholder="Selecionar cartão" /> : <Text>Cadastre um cartão em Mais → Cartões antes de continuar.</Text>}
+              </View>
+            )}
+
+            {paymentType !== "" && <View><Label>Conta prevista{paidNow ? " (obrigatória)" : " (opcional)"}</Label>{accounts.length ? <Select value={plannedAccountId} onValueChange={value => setPlannedAccountId(value === "none" ? "" : value)} options={[{ value: "none", label: "Sem conta definida" }, ...accounts.map(item => ({ value: String(item.account_id), label: `${item.name} · ${item.holder_name}` }))]} placeholder="Selecionar conta" /> : <Text className="text-cardForeground dark:text-cardForegroundDark">Cadastre uma conta em Contas e saldos.</Text>}</View>}
+            {(paymentType === "Pix" || paymentType === "Débito") && frequency === "One-time" && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: paidNow }} onPress={() => setPaidNow(!paidNow)} className="flex-row items-center gap-2"><Ionicons name={paidNow ? "checkbox" : "square-outline"} size={22} color="#3b82f6" /><Text className="text-cardForeground dark:text-cardForegroundDark">Já pago: descontar da conta na data informada</Text></Pressable>}
+
             {frequency !== "" && frequency !== "One-time" && (
               <View>
-                <Label>Número de parcelas</Label>
+                <Label>{frequency === "Yearly" ? "Número de anos" : "Número de parcelas"}</Label>
                 <Input keyboardType="number-pad" value={duration} onChangeText={setDuration} />
               </View>
             )}
@@ -412,7 +486,7 @@ export default function ExpensesScreen() {
 
             <Button
               onPress={handleSubmit}
-              disabled={!amount || !category || !date}
+              disabled={savingExpense || !amount || !category || !date}
               className="bg-financial-danger dark:bg-financial-dangerDark"
             >
               Adicionar Despesa
@@ -427,7 +501,7 @@ export default function ExpensesScreen() {
               {hasActiveFilters && <Button size="sm" variant="ghost" onPress={clearFilters}>Limpar filtros</Button>}
             </View>
           </CardHeader>
-          <CardContent className="gap-4">
+          <CardContent className="gap-4"><RangeFilters filters={rangeFilters} />
             <Input value={search} onChangeText={setSearch} placeholder="Buscar por estabelecimento ou categoria" returnKeyType="search" />
             <View className="gap-3">
               <Select value={periodFilter} onValueChange={setPeriodFilter} options={PERIOD_FILTER_OPTIONS} placeholder="Período" />
@@ -462,6 +536,9 @@ export default function ExpensesScreen() {
                           {dayjs(item.purchaseAt ?? item.startDate).format("DD [de] MMMM [de] YYYY")}
                         </Text>
                       )}
+                      {item.frequency === "Monthly" && item.durationInMonths > 1 && (
+                        <Text className="mt-1 text-sm text-cardForeground dark:text-cardForegroundDark">Total previsto: {formatCurrency(item.installmentTotal ?? item.value * item.durationInMonths)} · {item.installmentTotal != null ? formatInstallmentParts(item.installmentTotal, item.durationInMonths) : `${item.durationInMonths} × ${formatCurrency(item.value)} por mês`}</Text>
+                      )}
                       {item.origin === "notification" && (
                         <Text className={`mt-1 self-start rounded-full px-2 py-0.5 text-[10px] font-semibold ${item.reviewed ? "bg-financial-trustLight text-financial-trust dark:bg-financial-trustLightDark dark:text-financial-trustDark" : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"}`}>{item.reviewed ? "CAPTURADA · REVISADA" : "CAPTURADA · PENDENTE"}</Text>
                       )}
@@ -469,7 +546,7 @@ export default function ExpensesScreen() {
 
                     <View className="flex-row items-center gap-4">
                       <Text className="font-bold text-financial-danger dark:text-financial-dangerDark">
-                        R$ {item.value}
+                        {formatCurrency(item.value)}
                       </Text>
 
                       <Pressable
@@ -506,6 +583,8 @@ export default function ExpensesScreen() {
           initialData={editingCost as unknown as Record<string, unknown>}
           showDurationInMonths
           showExpenseCategories
+          creditCards={creditCards}
+          financialAccounts={accounts}
           onSave={handleEditCost}
           onCancel={() => {
             setShowEdit(false);

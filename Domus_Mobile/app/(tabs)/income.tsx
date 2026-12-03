@@ -1,3 +1,5 @@
+import { RangeFilters, useRangeFilters } from "@/components/RangeFilters";
+import { QuickMovementButton } from "@/components/QuickMovementButton";
 import { useState, useEffect, useMemo } from "react";
 import { View, Text, FlatList, Pressable, ScrollView } from "react-native";
 import dayjs from "dayjs";
@@ -16,6 +18,10 @@ import { incomeService, type Income } from "@/services/incomeService";
 import { incomeCategoryLabels } from "@/utils/labels/incomeCategoryLabels";
 import { incomeDescriptionLabel } from "@/utils/labels/incomeDescriptionLabel";
 import { frequencyLabels } from "@/utils/labels/frequencyLabels";
+import { cashMovementService } from "@/services/cashMovementService";
+
+const currentYearMonth = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(new Date());
+const isSalary = (category: string) => ["salary", "salario"].includes(category.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR"));
 
 const CATEGORY_OPTIONS = [
   { label: "Salário", value: "Salary" },
@@ -35,11 +41,14 @@ const PERIOD_FILTER_OPTIONS = [{ label: "Todo o período", value: "ALL" }, { lab
 const FREQUENCY_FILTER_OPTIONS = [{ label: "Todas as frequências", value: "ALL" }, ...FREQUENCY_OPTIONS];
 
 export default function IncomeScreen() {
+  const rangeFilters=useRangeFilters();
+  const matchesRange=rangeFilters.matches;
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [incomes, setIncomes] = useState<Income[]>([]);
+  const [settledIncomeIds, setSettledIncomeIds] = useState<Set<string>>(new Set());
   const [frequency, setFrequency] = useState("");
   const [autoFilled, setAutoFilled] = useState(false);
 
@@ -77,6 +86,20 @@ export default function IncomeScreen() {
   const loadIncomes = async () => {
     try {
       const data = await incomeService.getAll();
+      const month = currentYearMonth();
+      const settled = await Promise.all(data.filter((income) => !isSalary(income.category) && income.id).map(async (income) => {
+        const targetMonth = income.frequency === "Monthly" ? month : income.startDate.slice(0, 7);
+        const inRange = targetMonth >= income.startDate.slice(0, 7) && (!income.endDate || targetMonth <= income.endDate.slice(0, 7));
+        if (!inRange) return null;
+        try {
+          const [expected, received] = await Promise.all([
+            cashMovementService.incomeExpected(Number(income.id), targetMonth),
+            cashMovementService.sourceTotal("income", Number(income.id), targetMonth),
+          ]);
+          return Math.round(Number(received) * 100) >= Math.round(Number(expected) * 100) ? income.id ?? null : null;
+        } catch { return null; }
+      }));
+      setSettledIncomeIds(new Set(settled.filter((id): id is string => id !== null)));
       setIncomes(data);
     } catch (err) {
       console.error("Erro ao carregar incomes:", err);
@@ -122,7 +145,7 @@ export default function IncomeScreen() {
       setShowDelete(false);
     } catch (error) {
       console.error("Erro ao deletar income:", error);
-      setToast({ message: "Erro ao deletar renda.", type: "error" });
+      setToast({ message: typeof error === "object" && error !== null && "code" in error && error.code === "23503" ? "Esta receita possui recebimentos ou ajustes de previsão e não pode ser excluída." : "Não foi possível excluir a receita.", type: "error" });
     }
   };
 
@@ -143,6 +166,8 @@ export default function IncomeScreen() {
   const filteredIncomes = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("pt-BR");
     return incomes.filter((income) => {
+    if (!matchesRange(income.startDate,income.value)) return false;
+      if (!isSalary(income.category) && income.id && settledIncomeIds.has(income.id)) return false;
       const incomeDate = dayjs(income.startDate);
       return (!term || `${income.description} ${income.category}`.toLocaleLowerCase("pt-BR").includes(term))
         && (categoryFilter === "ALL" || income.category === categoryFilter)
@@ -151,9 +176,9 @@ export default function IncomeScreen() {
           || (periodFilter === "CURRENT_MONTH" && incomeDate.isSame(dayjs(), "month"))
           || (periodFilter === "PREVIOUS_MONTH" && incomeDate.isSame(dayjs().subtract(1, "month"), "month")));
     });
-  }, [categoryFilter, frequencyFilter, incomes, periodFilter, search]);
-  const hasActiveFilters = Boolean(search || periodFilter !== "ALL" || categoryFilter !== "ALL" || frequencyFilter !== "ALL");
-  const clearFilters = () => { setSearch(""); setPeriodFilter("ALL"); setCategoryFilter("ALL"); setFrequencyFilter("ALL"); };
+  }, [categoryFilter, frequencyFilter, incomes, periodFilter, search, settledIncomeIds, matchesRange]);
+  const hasActiveFilters = Boolean(rangeFilters.active || search || periodFilter !== "ALL" || categoryFilter !== "ALL" || frequencyFilter !== "ALL");
+  const clearFilters = () => { rangeFilters.clear(); setSearch(""); setPeriodFilter("ALL"); setCategoryFilter("ALL"); setFrequencyFilter("ALL"); };
 
   return (
     <View className="flex-1 bg-white dark:bg-slate-900">
@@ -204,7 +229,7 @@ export default function IncomeScreen() {
           <CardHeader>
             <View className="flex-row items-center justify-between gap-3"><View className="flex-1"><CardTitle>Receitas</CardTitle><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">{filteredIncomes.length} de {incomes.length} lançamento(s)</Text></View>{hasActiveFilters && <Button size="sm" variant="ghost" onPress={clearFilters}>Limpar filtros</Button>}</View>
           </CardHeader>
-          <CardContent className="gap-4">
+          <CardContent className="gap-4"><RangeFilters filters={rangeFilters} />
             <Input value={search} onChangeText={setSearch} placeholder="Buscar descrição ou categoria" returnKeyType="search" />
             <View className="gap-3"><Select value={periodFilter} onValueChange={setPeriodFilter} options={PERIOD_FILTER_OPTIONS} placeholder="Período" /><Select value={categoryFilter} onValueChange={setCategoryFilter} options={categoryFilterOptions} placeholder="Categoria" /><Select value={frequencyFilter} onValueChange={setFrequencyFilter} options={FREQUENCY_FILTER_OPTIONS} placeholder="Frequência" /></View>
             {incomes.length === 0 ? (
@@ -235,6 +260,8 @@ export default function IncomeScreen() {
                       <Text className="font-bold text-financial-income dark:text-financial-incomeDark">
                         R$ {item.value}
                       </Text>
+
+                      <QuickMovementButton kind="income" sourceId={Number(item.id)} month={item.frequency === "Monthly" ? currentYearMonth() : item.startDate.slice(0,7)} total={item.value} description={item.description} onSaved={loadIncomes} />
 
                       <Pressable
                         onPress={() => {

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { splitInstallmentTotal } from "../utils/installments";
 import { Button } from "../ui-components/button";
 import { Input } from "../ui-components/input";
 import { Label } from "../ui-components/label";
@@ -50,6 +51,8 @@ interface EditEntityModalProps {
   showDurationInMonths?: boolean;
   showExpenseCategories?: boolean;
   showFieldsInvestments?: boolean;
+  creditCards?: { id: number; brand: string; nickname?: string; lastFourDigits: string }[];
+  financialAccounts?: { account_id: number; name: string; holder_name: string }[];
 }
 
 export function EditEntityModal({
@@ -61,14 +64,26 @@ export function EditEntityModal({
   showDurationInMonths = false,
   showExpenseCategories = false,
   showFieldsInvestments = false,
+  creditCards = [],
+  financialAccounts = [],
 }: EditEntityModalProps) {
   const [formData, setFormData] = useState<EditFormData>(emptyForm);
+  const [selectedCard, setSelectedCard] = useState("");
+  const [plannedAccount, setPlannedAccount] = useState("none");
+  const [cardError, setCardError] = useState(false);
+  const [amountMode, setAmountMode] = useState<"installment" | "total">("installment");
+  const [amountError, setAmountError] = useState(false);
 
   useEffect(() => {
     if (!initialData) return;
 
+    setAmountMode(initialData.installmentTotal != null ? "total" : "installment");
+    setAmountError(false);
+    setSelectedCard(String(initialData.creditCardId ?? ""));
+    setPlannedAccount(initialData.plannedAccountId == null ? "none" : String(initialData.plannedAccountId));
+    setCardError(false);
     setFormData({
-      amount: String(initialData.value ?? initialData.amount ?? ""),
+      amount: String(initialData.installmentTotal ?? initialData.value ?? initialData.amount ?? ""),
       startDate: String(initialData.startDate ?? ""),
       endDate: String(initialData.endDate ?? ""),
       category: String(initialData.category ?? ""),
@@ -90,9 +105,15 @@ export function EditEntityModal({
   };
 
   const handleSave = () => {
+    if (showExpenseCategories && initialData.paymentType === "Cartão de Crédito" && !selectedCard) { setCardError(true); return; }
+    const split = showExpenseCategories && formData.frequency === "Monthly" && amountMode === "total" && Number(formData.durationInMonths) > 1 ? splitInstallmentTotal(formData.amount, Number(formData.durationInMonths)) : null;
+    if (showExpenseCategories && formData.frequency === "Monthly" && amountMode === "total" && Number(formData.durationInMonths) > 1 && !split) { setAmountError(true); return; }
     onSave({
+      installmentTotal: showExpenseCategories ? split?.total ?? null : undefined,
+      plannedAccountId: showExpenseCategories ? (plannedAccount === "none" ? null : Number(plannedAccount)) : undefined,
+      creditCardId: showExpenseCategories && initialData.paymentType === "Cartão de Crédito" ? Number(selectedCard) : undefined,
       ...formData,
-      amount: Number(formData.amount),
+      amount: split?.first ?? Number(formData.amount),
       durationInMonths: showDurationInMonths
         ? Number(formData.durationInMonths)
         : undefined,
@@ -116,7 +137,7 @@ export function EditEntityModal({
           {/* AMOUNT + START DATE */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Valor</Label>
+              <Label>{showExpenseCategories && formData.frequency === "Monthly" ? (amountMode === "total" ? "Valor total da compra" : "Valor por mês") : "Valor"}</Label>
               <Input
                 type="number"
                 value={formData.amount || ""}
@@ -133,6 +154,22 @@ export function EditEntityModal({
               />
             </div>
           </div>
+
+          {showExpenseCategories && initialData.paymentType === "Cartão de Crédito" && (
+            <div className="space-y-2">
+              <Label>Cartão</Label>
+              <Select value={selectedCard} onValueChange={(value) => { setSelectedCard(value); setCardError(false); }}>
+                <SelectTrigger className="select-trigger"><SelectValue placeholder="Selecionar cartão" /></SelectTrigger>
+                <SelectContent className="select-content">{creditCards.map((card) => <SelectItem key={card.id} className="select-item" style={{ color: "var(--card-foreground)" }} value={String(card.id)}>{card.nickname || card.brand} •••• {card.lastFourDigits}</SelectItem>)}</SelectContent>
+              </Select>
+              {cardError && <p role="alert">Selecione o cartão da compra.</p>}
+              {!creditCards.length && <p>Cadastre um cartão na aba Cartões.</p>}
+            </div>
+          )}
+
+          {amountError && <p role="alert">Informe um total válido com até duas casas decimais e ao menos um centavo por parcela.</p>}
+
+          {showExpenseCategories && <div className="space-y-2"><Label>Conta prevista</Label><Select value={plannedAccount} onValueChange={setPlannedAccount}><SelectTrigger className="select-trigger"><SelectValue /></SelectTrigger><SelectContent className="select-content"><SelectItem className="select-item" value="none">Sem conta definida</SelectItem>{financialAccounts.map(account => <SelectItem className="select-item" key={account.account_id} value={String(account.account_id)}>{account.name} · {account.holder_name}</SelectItem>)}</SelectContent></Select></div>}
 
           {/* INVESTMENTS ONLY */}
           {showFieldsInvestments && (
@@ -284,6 +321,7 @@ export function EditEntityModal({
                     <SelectItem className="select-item" value="Monthly">
                       Mensal
                     </SelectItem>
+                    {showExpenseCategories && <SelectItem className="select-item" value="Yearly">Anual</SelectItem>}
                   </SelectContent>
                 </Select>
               </div>

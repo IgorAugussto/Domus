@@ -1,3 +1,4 @@
+import { RangeFilters, useRangeFilters } from "./RangeFilters";
 // src/components/ExpensesPage.tsx
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
@@ -22,13 +23,18 @@ import { DollarSign, Plus, Upload } from "lucide-react";
 import { costService } from "../service/costService";
 import type { Cost, PaymentType } from "../service/costService";
 import { statementService } from "../service/statementService";
+import { financialAccountService, type FinancialAccount } from "../service/financialAccountService";
+import { newRequestKey } from "../service/cashMovementService";
 import { creditCardService, type CreditCard } from "../service/creditCardService";
 import { EditEntityModal } from "./EditEntityModal";
 import { DeleteConfirmModal } from "../components/DeleteConfirmModal";
 import { FeedbackToast } from "./FeedbackToast";
+import { formatInstallmentParts, splitInstallmentTotal } from "../utils/installments";
 import { expenseCategoryLabels } from "../utils/labels/expenseCategoryLabels";
 import { frequencyLabels } from "../utils/labels/frequencyLabels";
 import { expenseDescriptionLabel } from "../utils/labels/expenseDescriptionLabel";
+
+const formatCurrency = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const formatDateToISO = (date: string) => {
   if (!date) return "";
@@ -42,7 +48,14 @@ function cardLabel(card: CreditCard): string {
 
 export default function ExpensesPage() {
   const navigate = useNavigate();
+  const rangeFilters=useRangeFilters();
   const [amount, setAmount] = useState("");
+  const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
+  const [plannedAccountId, setPlannedAccountId] = useState("");
+  const [paidNow, setPaidNow] = useState(false);
+  const [savingExpense, setSavingExpense] = useState(false);
+  const immediateKey = useRef(newRequestKey());
+  const [amountMode, setAmountMode] = useState<"installment" | "total">("installment");
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
@@ -80,6 +93,7 @@ export default function ExpensesPage() {
 
   useEffect(() => {
     loadCosts();
+    financialAccountService.list().then(setAccounts).catch(() => setToast({ message: "Não foi possível carregar as contas.", type: "error" }));
     loadCreditCards();
   }, []);
 
@@ -180,17 +194,41 @@ export default function ExpensesPage() {
       return;
     }
 
+    if (paymentType === "Cartão de Crédito" && !creditCardId) {
+      setToast({ message: "Selecione o cartão da compra.", type: "error" });
+      return;
+    }
+
+    const installments = frequency === "Monthly" && amountMode === "total" && (duration ?? 0) > 1
+      ? splitInstallmentTotal(amount, duration as number) : null;
+    if (frequency === "Monthly" && amountMode === "total" && (duration ?? 0) > 1 && !installments) {
+      setToast({ message: "Informe um total válido com até duas casas decimais e ao menos um centavo por parcela.", type: "error" });
+      return;
+    }
+    if (frequency !== "One-time" && (!Number.isSafeInteger(duration) || (duration ?? 0) < 1)) {
+      setToast({ message: "Informe uma duração inteira e positiva.", type: "error" });
+      return;
+    }
+    if (!paymentType || !frequency) { setToast({ message: "Selecione a frequência e o tipo de pagamento.", type: "error" }); return; }
+    if (paidNow && !plannedAccountId) { setToast({ message: "Selecione a conta do pagamento.", type: "error" }); return; }
+    if (paidNow && (frequency !== "One-time" || (paymentType !== "Pix" && paymentType !== "Débito"))) { setToast({ message: "O pagamento no cadastro é disponível para Pix ou débito únicos.", type: "error" }); return; }
+    setSavingExpense(true);
     try {
-      await costService.create({
+      if (paidNow && (paymentType === "Pix" || paymentType === "Débito")) {
+        await costService.createImmediate({ description: description || category, amount: Number(amount), date, category, paymentType, accountId: Number(plannedAccountId), requestKey: immediateKey.current });
+        immediateKey.current = newRequestKey();
+      } else await costService.create({
         description: description || `${category}`,
-        amount: Number(amount),
+        amount: installments?.first ?? Number(amount),
+        installmentTotal: installments?.total ?? null,
         startDate: formatDateToISO(date),
         category,
         frequency,
-        durationInMonths: frequency === "One-time" ? 1 : (duration as number),
+        durationInMonths: frequency === "One-time" ? 1 : frequency === "Yearly" ? (duration as number) * 12 : (duration as number),
         paymentType: paymentType as PaymentType,
         paid: false,
         creditCardId: creditCardId ? Number(creditCardId) : undefined,
+        plannedAccountId: plannedAccountId ? Number(plannedAccountId) : null,
       });
 
       await loadCosts();
@@ -198,19 +236,23 @@ export default function ExpensesPage() {
       setToast({ message: "Despesa salva com sucesso", type: "success" });
 
       setAmount("");
+      setAmountMode("installment");
       setCategory("");
       setDescription("");
       setPaymentType("");
+      setPlannedAccountId("");
+      setPaidNow(false);
       setCreditCardId("");
       setDate(new Date().toISOString().split("T")[0]);
     } catch (error) {
       console.error("Erro ao salvar despesa:", error);
-      setToast({ message: "Preencha todos os campos", type: "error" });
-    }
+      setToast({ message: typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : "Não foi possível salvar a despesa.", type: "error" });
+    } finally { setSavingExpense(false); }
   };
 
   const handleFrequencyChange = (value: string) => {
     setFrequency(value);
+    setPaidNow(value === "One-time" && (paymentType === "Pix" || paymentType === "Débito"));
     if (value === "One-time") {
       setDuration(1);
       setShowDurationInput(false);
@@ -228,7 +270,7 @@ export default function ExpensesPage() {
       setShowDelete(false);
     } catch (error) {
       console.error("Erro ao deletar cost:", error);
-      alert("Erro ao deletar renda.");
+      setToast({ message: typeof error === "object" && error !== null && "code" in error && error.code === "23503" ? "Esta despesa possui movimentações e não pode ser excluída." : "Não foi possível excluir a despesa.", type: "error" });
     }
   };
 
@@ -241,7 +283,7 @@ export default function ExpensesPage() {
       setEditingCost(null);
     } catch (error) {
       console.error("Erro ao editar cost:", error);
-      alert("Erro ao editar cost.");
+      setToast({ message: typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : "Não foi possível editar a despesa.", type: "error" });
     }
   };
 
@@ -292,6 +334,7 @@ export default function ExpensesPage() {
   };
 
   const filteredCosts = costs.filter((cost) => {
+    if (!rangeFilters.matches(cost.startDate,cost.value)) return false;
     const searchTerm = search.trim().toLocaleLowerCase("pt-BR");
     const date = new Date(`${cost.startDate}T00:00:00`);
     const now = new Date();
@@ -456,7 +499,7 @@ export default function ExpensesPage() {
                       </SelectTrigger>
                       <SelectContent className="select-content">
                         {creditCards.map((card) => (
-                          <SelectItem key={card.id} className="select-item" value={String(card.id)}>
+                          <SelectItem key={card.id} className="select-item" style={{ color: "var(--card-foreground)" }} value={String(card.id)}>
                             {cardLabel(card)}
                           </SelectItem>
                         ))}
@@ -516,7 +559,7 @@ export default function ExpensesPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="amount">Valor</Label>
+                <Label htmlFor="amount">{frequency === "Monthly" ? (amountMode === "total" ? "Valor total da compra" : "Valor por mês") : "Valor"}</Label>
                 <Input
                   id="amount"
                   type="number"
@@ -595,9 +638,30 @@ export default function ExpensesPage() {
                     <SelectItem className="select-item" value="Monthly">
                       Mensal
                     </SelectItem>
+                    <SelectItem className="select-item" value="Yearly">
+                      Anual
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
+
+              {frequency === "Monthly" && (
+                <div className="space-y-2">
+                  <Label>O valor informado é</Label>
+                  <Select value={amountMode} onValueChange={(value) => setAmountMode(value as "installment" | "total")}>
+                    <SelectTrigger className="select-trigger"><SelectValue /></SelectTrigger>
+                    <SelectContent className="select-content"><SelectItem className="select-item" value="installment">Valor de cada parcela</SelectItem><SelectItem className="select-item" value="total">Valor total da compra</SelectItem></SelectContent>
+                  </Select>
+                </div>
+              )}
+              {frequency === "Monthly" && amount && duration && duration > 1 && (
+                <p className="text-sm" style={{ color: "var(--card-foreground)" }}>
+                  {amountMode === "total" ? (() => {
+                    const split = splitInstallmentTotal(amount, duration);
+                    return split ? <>Total: <strong>{formatCurrency(split.total)}</strong> · {formatInstallmentParts(split.total, duration)}</> : "Informe um total válido para calcular as parcelas.";
+                  })() : <>Total previsto: <strong>{formatCurrency(Number(amount) * duration)}</strong> · {duration} × {formatCurrency(Number(amount))} por mês</>}
+                </p>
+              )}
 
               {/* TIPO DE PAGAMENTO */}
               <div className="space-y-2">
@@ -606,6 +670,7 @@ export default function ExpensesPage() {
                   value={paymentType}
                   onValueChange={(v) => {
                     setPaymentType(v as PaymentType);
+                    setPaidNow(frequency === "One-time" && (v === "Pix" || v === "Débito"));
                     if (v !== "Cartão de Crédito") setCreditCardId("");
                   }}
                 >
@@ -619,6 +684,8 @@ export default function ExpensesPage() {
                     <SelectItem className="select-item" value="Boleto">
                       Boleto
                     </SelectItem>
+                    <SelectItem className="select-item" value="Pix">Pix</SelectItem>
+                    <SelectItem className="select-item" value="Débito">Débito</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -634,7 +701,7 @@ export default function ExpensesPage() {
                       </SelectTrigger>
                       <SelectContent className="select-content">
                         {creditCards.map((card) => (
-                          <SelectItem key={card.id} className="select-item" value={String(card.id)}>
+                          <SelectItem key={card.id} className="select-item" style={{ color: "var(--card-foreground)" }} value={String(card.id)}>
                             {cardLabel(card)}
                           </SelectItem>
                         ))}
@@ -656,6 +723,16 @@ export default function ExpensesPage() {
                 </div>
               )}
 
+              {paymentType && (
+                <div className="space-y-2">
+                  <Label>Conta prevista{paidNow ? " (obrigatória)" : " (opcional)"}</Label>
+                  {accounts.length ? <Select value={plannedAccountId} onValueChange={value => setPlannedAccountId(value === "none" ? "" : value)}><SelectTrigger className="select-trigger"><SelectValue placeholder="Selecionar conta" /></SelectTrigger><SelectContent className="select-content"><SelectItem className="select-item" value="none">Sem conta definida</SelectItem>{accounts.map(item => <SelectItem className="select-item" key={item.account_id} value={String(item.account_id)}>{item.name} · {item.holder_name}</SelectItem>)}</SelectContent></Select> : <p>Cadastre uma conta em Contas e saldos.</p>}
+                </div>
+              )}
+              {(paymentType === "Pix" || paymentType === "Débito") && frequency === "One-time" && (
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={paidNow} onChange={event => setPaidNow(event.target.checked)} /> Já pago: descontar da conta na data informada</label>
+              )}
+
               {/* DURATION */}
               {showDurationInput && (
                 <div className="space-y-2">
@@ -664,7 +741,7 @@ export default function ExpensesPage() {
                     {frequency === "Bi-weekly" && "Number of bi-weekly periods"}
                     {frequency === "Monthly" && "Número de parcelas"}
                     {frequency === "Quarterly" && "Number of quarters"}
-                    {frequency === "Annually" && "Number of years"}
+                    {frequency === "Yearly" && "Número de anos"}
                   </Label>
                   <Input
                     id="duration"
@@ -692,6 +769,7 @@ export default function ExpensesPage() {
 
             <Button
               type="submit"
+              disabled={savingExpense}
               className="w-full"
               style={{
                 background: "var(--financial-danger)",
@@ -722,7 +800,7 @@ export default function ExpensesPage() {
           </Select>
         </CardHeader>
         <CardContent>
-          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
+          <RangeFilters filters={rangeFilters} onChange={()=>setCurrentPage(1)} /><div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
             <Input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} placeholder="Buscar estabelecimento ou categoria" />
             <Select value={originFilter} onValueChange={(value) => { setOriginFilter(value); setCurrentPage(1); }}><SelectTrigger><SelectValue placeholder="Origem" /></SelectTrigger><SelectContent><SelectItem value="ALL">Todas as origens</SelectItem><SelectItem value="manual">Manual</SelectItem><SelectItem value="notification">Notificação</SelectItem><SelectItem value="statement_import">Importada</SelectItem></SelectContent></Select>
             <Select value={reviewFilter} onValueChange={(value) => { setReviewFilter(value); setCurrentPage(1); }}><SelectTrigger><SelectValue placeholder="Revisão" /></SelectTrigger><SelectContent><SelectItem value="ALL">Todas as revisões</SelectItem><SelectItem value="PENDING">Pendentes de revisão</SelectItem><SelectItem value="REVIEWED">Revisadas</SelectItem></SelectContent></Select>
@@ -766,12 +844,17 @@ export default function ExpensesPage() {
                             .replace(/^./, (c) => c.toUpperCase())}
                         </p>
                       )}
+                      {inc.frequency === "Monthly" && inc.durationInMonths > 1 && (
+                        <p className="mt-1 text-sm" style={{ color: "var(--card-foreground)" }}>
+                          Total previsto: <strong>{formatCurrency(inc.installmentTotal ?? inc.value * inc.durationInMonths)}</strong> · {inc.installmentTotal != null ? formatInstallmentParts(inc.installmentTotal, inc.durationInMonths) : `${inc.durationInMonths} × ${formatCurrency(inc.value)} por mês`}
+                        </p>
+                      )}
                       {inc.origin === "notification" && <p className="mt-1 text-xs font-semibold" style={{ color: inc.reviewed ? "var(--financial-trust)" : "var(--financial-investment)" }}>{inc.reviewed ? "CAPTURADA · REVISADA" : "CAPTURADA · PENDENTE"}</p>}
                     </div>
 
                     <div className="flex items-center gap-3">
                       <strong style={{ color: "var(--financial-danger)" }}>
-                        ${inc.value}
+                        {formatCurrency(inc.value)}
                       </strong>
 
                       <button
@@ -834,6 +917,8 @@ export default function ExpensesPage() {
           initialData={editingCost as unknown as Record<string, unknown>}
           showDurationInMonths={true}
           showExpenseCategories={true}
+          creditCards={creditCards}
+          financialAccounts={accounts}
           onSave={handleEditCost}
           onCancel={() => {
             setShowEdit(false);

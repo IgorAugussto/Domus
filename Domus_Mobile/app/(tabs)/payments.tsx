@@ -1,9 +1,11 @@
+import { QuickMovementButton } from "@/components/QuickMovementButton";
 import { useState, useEffect, useMemo } from "react";
 import { View, Text, FlatList, Pressable, ActivityIndicator } from "react-native";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { FeedbackToast } from "@/components/FeedbackToast";
 import { ScreenHeader } from "@/components/ui/ScreenHeader";
 import { paymentStatusService, type PaymentMonthItem } from "@/services/paymentStatusService";
+import { creditCardService, type CreditCard } from "@/services/creditCardService";
 
 const MONTH_NAMES: Record<string, string> = {
   "01": "Janeiro", "02": "Fevereiro", "03": "Março",
@@ -40,16 +42,18 @@ type FilterStatus = "ALL" | "PENDING" | "PAID";
 const FILTER_OPTIONS: { key: FilterStatus; label: string; color: string }[] = [
   { key: "ALL", label: "Todos", color: "#3b82f6" },
   { key: "PENDING", label: "Pendentes", color: "#ef4444" },
-  { key: "PAID", label: "Pagos", color: "#10b981" },
+  { key: "PAID", label: "Pagos / marcados", color: "#10b981" },
 ];
 
 export default function PaymentsScreen() {
   const [yearMonth, setYearMonth] = useState(getCurrentYearMonth());
   const [payments, setPayments] = useState<PaymentMonthItem[]>([]);
+  const [cards, setCards] = useState<CreditCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [filterStatus, setFilterStatus] = useState<FilterStatus>("ALL");
 
+  const refresh = async () => { setPayments(await paymentStatusService.getByMonth(yearMonth)); };
   const currentYearMonth = getCurrentYearMonth();
   const isCurrentMonth = yearMonth === currentYearMonth;
 
@@ -63,44 +67,31 @@ export default function PaymentsScreen() {
   }, [yearMonth]);
 
   useEffect(() => {
+    creditCardService.getAll().then(setCards).catch(() => setCards([]));
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 3000);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const handleToggle = async (outgoingId: number, paid: boolean) => {
-    try {
-      const updated = await paymentStatusService.toggle(outgoingId, yearMonth, paid);
-      setPayments((prev) => prev.map((p) => (p.outgoingId === outgoingId ? { ...p, paid: updated.paid } : p)));
-      setToast({ message: paid ? "Marcado como pago!" : "Marcado como pendente.", type: "success" });
-    } catch {
-      setToast({ message: "Erro ao atualizar pagamento.", type: "error" });
-    }
-  };
-
-  const handlePayAll = async () => {
-    const pending = payments.filter((p) => !p.paid);
-    if (pending.length === 0) return;
-    try {
-      await Promise.all(pending.map((p) => paymentStatusService.toggle(p.outgoingId, yearMonth, true)));
-      setPayments((prev) => prev.map((p) => ({ ...p, paid: true })));
-      setToast({ message: "Todos os pagamentos do mês marcados como pagos!", type: "success" });
-    } catch {
-      setToast({ message: "Erro ao atualizar pagamentos.", type: "error" });
-    }
-  };
-
   const filtered = useMemo(() => {
-    if (filterStatus === "PENDING") return payments.filter((p) => !p.paid);
-    if (filterStatus === "PAID") return payments.filter((p) => p.paid);
-    return payments;
+    const nonCard = payments.filter((p) => p.paymentType !== "Cartão de Crédito");
+    const grouped = new Map<number | undefined, PaymentMonthItem[]>();
+    for (const item of payments.filter((p) => p.paymentType === "Cartão de Crédito")) grouped.set(item.creditCardId, [...(grouped.get(item.creditCardId) ?? []), item]);
+    const cards = [...grouped.entries()].map(([id, items]) => ({ id, items })).filter(({ items }) => filterStatus === "PENDING" ? items.some((p) => !p.paid) : filterStatus === "PAID" ? items.some((p) => p.paid) : true);
+    return { nonCard: filterStatus === "PENDING" ? nonCard.filter((p) => !p.paid) : filterStatus === "PAID" ? nonCard.filter((p) => p.paid) : nonCard, cards };
   }, [payments, filterStatus]);
 
   const grandTotal = payments.reduce((acc, p) => acc + Number(p.value), 0);
-  const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Number(p.value), 0);
+  const pendingTotal = payments.filter((p) => !p.paid).reduce((acc, p) => acc + Math.max(0, Number(p.value) - p.cashPaid), 0);
   const paidTotal = grandTotal - pendingTotal;
   const paidCount = payments.filter((p) => p.paid).length;
-  const allPaid = payments.length > 0 && paidCount === payments.length;
+  const listItems: ({ kind: "payment"; item: PaymentMonthItem } | { kind: "card"; id?: number; items: PaymentMonthItem[] })[] = [
+    ...filtered.nonCard.map((item) => ({ kind: "payment" as const, item })),
+    ...filtered.cards.map((group) => ({ kind: "card" as const, ...group })),
+  ];
 
   if (loading) {
     return (
@@ -114,13 +105,14 @@ export default function PaymentsScreen() {
   return (
     <View className="flex-1 bg-white dark:bg-slate-900">
       <FlatList
-        data={filtered}
-        keyExtractor={(item) => String(item.outgoingId)}
+        data={listItems}
+        keyExtractor={(item) => item.kind === "payment" ? String(item.item.outgoingId) : `card-${item.id ?? "unknown"}`}
         contentContainerClassName="gap-3 p-4 pb-28"
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View className="gap-4 mb-2">
             <ScreenHeader title="Pagamentos" subtitle="Acompanhe o que ainda precisa ser pago" icon="card" />
+            <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">Use o check para confirmar o pagamento pela conta. Marcações antigas continuam identificadas como sem conta.</Text>
 
             <View className="flex-row gap-1 p-1 rounded-xl border border-border dark:border-borderDark self-start">
               {FILTER_OPTIONS.map((opt) => {
@@ -180,7 +172,7 @@ export default function PaymentsScreen() {
             <View className="flex-row gap-3">
               <SummaryTile emoji="📊" label="Total Geral" value={grandTotal} colorClass="text-cardForeground dark:text-cardForegroundDark" />
               <SummaryTile emoji="⏳" label="Pendente" value={pendingTotal} colorClass="text-financial-danger dark:text-financial-dangerDark" />
-              <SummaryTile emoji="✅" label="Pago" value={paidTotal} colorClass="text-financial-success dark:text-financial-successDark" />
+              <SummaryTile emoji="✅" label="Pago ou marcado" value={paidTotal} colorClass="text-financial-success dark:text-financial-successDark" />
             </View>
 
             <Card>
@@ -189,20 +181,11 @@ export default function PaymentsScreen() {
                   <CardTitle className="text-base">
                     {formatYearMonth(yearMonth)}{" "}
                     <Text className="text-xs font-normal text-mutedForeground dark:text-mutedForegroundDark">
-                      {paidCount}/{payments.length} pago{paidCount !== 1 ? "s" : ""}
+                      {paidCount}/{payments.length} pago(s) ou marcado(s)
                     </Text>
                   </CardTitle>
 
-                  {!allPaid && payments.length > 0 && (
-                    <Pressable
-                      onPress={handlePayAll}
-                      className="px-3 py-1.5 rounded-lg border border-financial-success dark:border-financial-successDark"
-                    >
-                      <Text className="text-xs font-medium text-financial-success dark:text-financial-successDark">
-                        ✅ Pagar todos
-                      </Text>
-                    </Pressable>
-                  )}
+
                 </View>
 
                 <View className="h-1.5 rounded-full overflow-hidden bg-border dark:bg-borderDark">
@@ -226,7 +209,7 @@ export default function PaymentsScreen() {
               </View>
             )}
 
-            {payments.length > 0 && filtered.length === 0 && (
+            {payments.length > 0 && listItems.length === 0 && (
               <Text className="text-center py-6 text-sm text-mutedForeground dark:text-mutedForegroundDark">
                 Nenhuma despesa encontrada para o filtro selecionado.
               </Text>
@@ -234,14 +217,32 @@ export default function PaymentsScreen() {
           </View>
         }
         ItemSeparatorComponent={() => <View className="h-2" />}
-        renderItem={({ item }) => (
-          <PaymentRow item={item} onToggle={handleToggle} />
-        )}
+        renderItem={({ item }) => item.kind === "payment" ? (
+          <PaymentRow item={item.item} month={yearMonth} onSaved={refresh} />
+        ) : <CardPaymentGroup id={item.id} items={item.items} cards={cards} onSaved={refresh} yearMonth={yearMonth} />}
       />
 
       {toast && <FeedbackToast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </View>
   );
+}
+
+function CardPaymentGroup({ id, items, cards, onSaved, yearMonth }: { id?: number; items: PaymentMonthItem[]; cards: CreditCard[]; onSaved:()=>Promise<void>; yearMonth: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const card = cards.find((entry) => entry.id === id);
+  const name = card ? `${card.nickname?.trim() || card.brand} •••• ${card.lastFourDigits}` : "Cartão de crédito";
+  const total = items.reduce((sum, item) => sum + Number(item.value), 0);
+  const paid = items.filter((item) => item.paid).length;
+  return <View className="rounded-lg border border-border dark:border-borderDark p-3">
+    <View className="flex-row items-center gap-3">
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} className="flex-1 flex-row items-center justify-between gap-3">
+        <View className="flex-1"><Text className="font-semibold text-cardForeground dark:text-cardForegroundDark">{name}</Text><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">Fatura de {formatYearMonth(yearMonth)} · {items.length} compra(s) · {paid}/{items.length} paga(s) · {expanded ? "⌃" : "⌄"}</Text></View>
+        <Text className="font-bold text-financial-danger dark:text-financial-dangerDark">{currency(total)}</Text>
+      </Pressable>
+      <QuickMovementButton kind="statement" sourceId={id ?? 0} month={yearMonth} total={total} description={name} onSaved={onSaved} />
+    </View>
+    {expanded && <View className="mt-3 gap-2 border-t border-border dark:border-borderDark pt-3">{items.map((item) => <PaymentRow key={item.outgoingId} item={item} month={yearMonth} onSaved={onSaved} />)}</View>}
+  </View>;
 }
 
 function SummaryTile({
@@ -266,10 +267,10 @@ function SummaryTile({
 
 function PaymentRow({
   item,
-  onToggle,
+  month, onSaved,
 }: {
   item: PaymentMonthItem;
-  onToggle: (outgoingId: number, paid: boolean) => void;
+  month:string; onSaved:()=>Promise<void>;
 }) {
   const accent = PAYMENT_ACCENT[item.paymentType] ?? PAYMENT_ACCENT["Cartão de Crédito"];
 
@@ -303,13 +304,11 @@ function PaymentRow({
         }}
       >
         <Text className="text-xs font-medium" style={{ color: item.paid ? "#10b981" : accent }}>
-          {item.paid ? "Pago" : "Pendente"}
+          {item.paymentType === "Cartão de Crédito" && item.hasCashMovements ? (item.paid ? "Fatura paga" : "Fatura parcial") : item.hasCashMovements ? (item.paid ? "Pago pela conta" : item.cashPaid > 0 ? `Parcial: ${currency(item.cashPaid)}` : "Estornado") : item.paid ? "Marcado (sem conta)" : "Pendente"}
         </Text>
       </View>
 
-      <Pressable onPress={() => onToggle(item.outgoingId, !item.paid)}>
-        <Text className="text-base">{item.paid ? "↩️" : "✅"}</Text>
-      </Pressable>
+      {item.paymentType !== "Cartão de Crédito" && <QuickMovementButton kind="expense" sourceId={item.outgoingId} month={month} total={item.value} description={item.description} onSaved={onSaved} />}
     </View>
   );
 }

@@ -1,3 +1,4 @@
+import { CashForecastCard } from "./CashForecastCard";
 // src/components/DashboardPage.tsx
 import {
   Card,
@@ -33,6 +34,7 @@ import { costService } from "../service/costService";
 import { incomeService } from "../service/incomeService";
 import { investmentService } from "../service/investmentService";
 import { dashboardService } from "../service/dashboardService";
+import { financialAccountService, balanceTotal, type FinancialAccount } from "../service/financialAccountService";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import type { MonthlyProjection } from "../service/dashboardService";
 import type { YearlyProjection } from "../service/dashboardService";
@@ -42,6 +44,8 @@ import { SpendingGoalModal } from "./SpendingGoalModal";
 import { Button } from "../ui-components/button";
 
 export function DashboardPage() {
+  const [accountBalances, setAccountBalances] = useState<FinancialAccount[] | null>(null);
+  const [accountError, setAccountError] = useState(false);
   const [costs, setCosts] = useState<Cost[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [investments, setInvestments] = useState<Investment[]>([]);
@@ -64,7 +68,7 @@ export function DashboardPage() {
   const [kpiExpenses, setKpiExpenses] = useState(0);
   const [kpiInvestments, setKpiInvestments] = useState(0);
   const [kpiNetWorth, setKpiNetWorth] = useState(0);
-  const [kpiSavingsRate, setKpiSavingsRate] = useState<number>(0);
+  const [kpiSavingsRate, setKpiSavingsRate] = useState<number | null>(null);
 
   // Estados para a meta de gastos
   const [showGoalModal, setShowGoalModal] = useState(false);
@@ -72,6 +76,9 @@ export function DashboardPage() {
   const [showGoalLine, setShowGoalLine] = useState<boolean>(() => {
     return localStorage.getItem("spendingGoal") !== null;
   });
+
+  useEffect(() => { financialAccountService.list().then(setAccountBalances).catch(() => setAccountError(true)); }, []);
+  const accountTotal = accountBalances === null ? null : balanceTotal(accountBalances);
 
   const totalInvestments = useMemo(() => {
     return investments.reduce((acc, inv) => acc + Number(inv.value), 0);
@@ -85,7 +92,7 @@ export function DashboardPage() {
       setKpiExpenses(Number(data.expenses));
       setKpiInvestments(Number(data.investments));
       setKpiNetWorth(Number(data.netWorth));
-      setKpiSavingsRate(Number(data.savingsRate));
+      setKpiSavingsRate(data.savingsRate);
     } catch (err) {
       console.error("Erro ao carregar resumo mensal", err);
     }
@@ -152,7 +159,7 @@ export function DashboardPage() {
         setKpiExpenses(Number(data.expenses));
         setKpiInvestments(Number(data.investments));
         setKpiNetWorth(Number(data.netWorth));
-        setKpiSavingsRate(Number(data.savingsRate));
+        setKpiSavingsRate(data.savingsRate);
       } catch (error) {
         console.error("Erro ao carregar resumo mensal:", error);
       }
@@ -326,6 +333,13 @@ export function DashboardPage() {
         </h1>
       </div>
 
+      <CashForecastCard />
+
+      <Card><CardHeader><CardTitle>Saldo conjunto registrado</CardTitle></CardHeader><CardContent>
+        <p>{accountError ? "Não foi possível carregar o saldo." : accountBalances === null ? "Carregando..." : accountBalances.length === 0 ? "Nenhuma conta cadastrada." : accountTotal === null ? "Total indisponível" : accountTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</p>
+        <p className="mt-1 text-sm">Inclui os pagamentos e recebimentos registrados em Movimentações.</p>
+      </CardContent></Card>
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card
           style={{
@@ -452,7 +466,7 @@ export function DashboardPage() {
               className="text-sm"
               style={{ color: "var(--financial-trust)" }}
             >
-              Patrimônio Líquido
+              Resultado previsto acumulado no ano
             </CardTitle>
             <Target
               className="h-4 w-4"
@@ -473,7 +487,7 @@ export function DashboardPage() {
               className="text-xs mt-1"
               style={{ color: "var(--financial-trust)" }}
             >
-              Quanto Você Economizou: {kpiSavingsRate}%
+              Sobra prevista no mês: {kpiSavingsRate === null ? "Indisponível" : `${kpiSavingsRate.toFixed(1)}%`}
             </p>
           </CardContent>
         </Card>
