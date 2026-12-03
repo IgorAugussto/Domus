@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -6,7 +6,7 @@ import {
   ShieldAlert,
   Wallet,
 } from "lucide-react";
-import { buildCashForecast, summarizeCashForecast } from "../../../../shared/financial-intelligence/forecast";
+import { buildCashForecast, summarizeCashForecast, type CashForecastChartSource } from "../../../../shared/financial-intelligence/forecast";
 import { parseCentavos, type Centavos, type CapturedFinancialSnapshotV1 } from "../../../../shared/financial-intelligence";
 import { type CashProjectionEntry } from "../../../../shared/financial-intelligence/cashflow";
 import { financialAccountService } from "../service/financialAccountService";
@@ -52,7 +52,7 @@ function accountName(snapshot: CapturedFinancialSnapshotV1, id: string) {
   const account = snapshot.accounts.items.find((item) => item.id === id);
   return account ? `${account.name} · ${account.holder}` : "Conta";
 }
-export function CashForecastCard() {
+export function CashForecastCard({ renderChart }: { renderChart: (source: CashForecastChartSource | null) => ReactNode }) {
   const [currentBudget,setCurrentBudget]=useState("");
   const [monthlyBudget,setMonthlyBudget]=useState("");
   const [budget,setBudget]=useState<{currentMonth:Centavos;futureMonth:Centavos}|undefined>();
@@ -115,7 +115,10 @@ export function CashForecastCard() {
       setStressError("Informe percentuais inteiros entre 0 e 100.");
     }
   };
-  return (
+  const chartSource = projected && snapshot && forecast
+    ? { referenceDate: snapshot.referenceDate, endDate: forecast.endDate, projection: projected, months }
+    : null;
+  const card = (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
@@ -333,4 +336,5 @@ export function CashForecastCard() {
       </CardContent>
     </Card>
   );
+  return <>{card}{renderChart(chartSource)}</>;
 }

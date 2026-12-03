@@ -49,3 +49,45 @@ export function summarizeCashForecast(projection: CashProjection, referenceDate:
   }
   return months;
 }
+
+export type CashForecastChartSource = {
+  referenceDate: string;
+  endDate: string;
+  projection: CashProjection;
+  months: ReturnType<typeof summarizeCashForecast>;
+};
+
+export function cashForecastChartData(source: CashForecastChartSource | null, year: number, month?: string) {
+  const points: { period: string; income: number | null; expenses: number | null }[] = [];
+  if (!month) {
+    for (let index = 1; index <= 12; index++) {
+      const period = `${year}-${String(index).padStart(2, '0')}`;
+      const totals = source?.months.find(row => row.month === period);
+      points.push({
+        period,
+        income: totals ? totals.income / 100 : null,
+        expenses: totals ? (totals.commitments + totals.budget) / 100 : null,
+      });
+    }
+    return points;
+  }
+
+  const [monthYear, monthNumber] = month.split('-').map(Number);
+  const days = new Date(Date.UTC(monthYear, monthNumber, 0)).getUTCDate();
+  for (let day = 1; day <= days; day++) {
+    const period = `${month}-${String(day).padStart(2, '0')}`;
+    if (!source || period < source.referenceDate || period > source.endDate) {
+      points.push({ period, income: null, expenses: null });
+      continue;
+    }
+    let income = 0;
+    let expenses = 0;
+    for (const entry of source.projection.entries) {
+      if (entry.date !== period) continue;
+      if (entry.kind === 'income_expected') income += entry.remaining;
+      else expenses += entry.remaining;
+    }
+    points.push({ period, income: income / 100, expenses: expenses / 100 });
+  }
+  return points;
+}
