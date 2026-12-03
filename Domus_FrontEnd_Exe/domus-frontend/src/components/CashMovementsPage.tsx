@@ -87,7 +87,11 @@ export function CashMovementsPage() {
   };
   const saveExpected = async (cancel = false) => {
     const value = cancel ? "0" : normalizeMoney(expectedAmount);
-    if (!source || sourceTotal === null || value === null || Number(value) <= 0) { setMessage("Informe um valor previsto positivo com até duas casas decimais."); return; }
+    if (busy || !source || sourceTotal === null) return;
+    if (value === null || (!cancel && Number(value) <= 0)) {
+      setMessage("Informe um valor previsto positivo com até duas casas decimais.");
+      return;
+    }
     setBusy(true); setMessage("");
     const operation = `${source}:${month}:${Number(value)}`;
     const key = expectedKeys.current.get(operation) ?? newRequestKey();
