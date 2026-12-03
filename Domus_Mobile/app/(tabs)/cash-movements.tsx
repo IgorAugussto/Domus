@@ -37,7 +37,7 @@ export default function CashMovementsScreen() {
   const [amount, setAmount] = useState(initialParams.current.amount ?? "");
   const [note, setNote] = useState("");
   const [expectedAmount, setExpectedAmount] = useState("");
-  const expectedKey = useRef(newRequestKey());
+  const expectedKeys = useRef(new Map<string, string>());
   const [sourceCheck, setSourceCheck] = useState<{ key: string; total: string | null; error: string | null } | null>(null);
   const requestKey = useRef(newRequestKey());
   const reverseKeys = useRef<Record<number, string>>({});
@@ -76,14 +76,25 @@ export default function CashMovementsScreen() {
     catch (error) { await load(); Alert.alert("Não foi possível registrar", `${errorMessage(error)}. Se a conexão falhou, confira o histórico antes de tentar novamente.`); }
     finally { setBusy(false); }
   };
-  const saveExpected = async () => {
-    const value = normalizeMoney(expectedAmount);
+  const saveExpected = async (cancel = false) => {
+    const value = cancel ? "0" : normalizeMoney(expectedAmount);
     if (!source || sourceTotal === null || value === null || Number(value) <= 0) { Alert.alert("Informe um valor previsto positivo com até duas casas decimais."); return; }
     setBusy(true);
-    try { await cashMovementService.setIncomeExpected(Number(source), month, value, expectedKey.current); expectedKey.current = newRequestKey(); if (await load()) Alert.alert("Previsão alterada somente para este mês."); }
+    const operation = `${source}:${month}:${Number(value)}`;
+    const key = expectedKeys.current.get(operation) ?? newRequestKey();
+    expectedKeys.current.set(operation, key);
+    try {
+      await cashMovementService.setIncomeExpected(Number(source), month, value, key);
+      expectedKeys.current.delete(operation);
+      if (await load()) Alert.alert(cancel ? "Previsão cancelada para este mês." : "Previsão alterada somente para este mês.");
+    }
     catch (error) { await load(); Alert.alert("Não foi possível alterar a previsão", errorMessage(error)); }
     finally { setBusy(false); }
   };
+  const cancelForecast = () => Alert.alert("Cancelar previsão deste mês?", "A receita sai da previsão deste mês. Os recebimentos e estornos continuam no histórico.", [
+    { text: "Voltar", style: "cancel" },
+    { text: "Cancelar previsão", style: "destructive", onPress: () => void saveExpected(true) },
+  ]);
   const reverse = (item: CashMovement) => Alert.alert("Estornar movimentação?", "O saldo será corrigido e o histórico preservado.", [
     { text: "Cancelar", style: "cancel" },
     { text: "Estornar", style: "destructive", onPress: async () => { setBusy(true); const key = reverseKeys.current[item.movement_id] ?? newRequestKey(); reverseKeys.current[item.movement_id] = key; try { await cashMovementService.reverse(item.movement_id, key); if (await load()) Alert.alert("Movimentação estornada"); } catch (error) { Alert.alert("Não foi possível estornar", errorMessage(error)); } finally { setBusy(false); } } },
@@ -108,7 +119,7 @@ export default function CashMovementsScreen() {
           <View><Label>{kind === "income" ? "Receita" : kind === "expense" ? "Despesa" : "Cartão"}</Label><Select value={source} onValueChange={value => { setSource(value); if (kind === "expense") { const planned = costs.find(item => String(item.id) === value)?.plannedAccountId; if (planned) setAccount(String(planned)); } }} options={options} placeholder="Escolha um lançamento" />{options.length === 0 && <Text className="text-cardForeground dark:text-cardForegroundDark">Nenhuma opção cadastrada.</Text>}</View>
           <View><Label>{kind === "statement" ? "Mês de fechamento (AAAA-MM)" : "Mês de referência (AAAA-MM)"}</Label><Input value={month} onChangeText={setMonth} placeholder="2026-11" /></View>
           {!!source && <Text className="text-sm text-cardForeground dark:text-cardForegroundDark">{sourceTotalError ? `Não foi possível consultar: ${sourceTotalError}` : sourceTotal === null ? "Consultando total já registrado..." : `Total já registrado nesta referência: ${money(sourceTotal)}`}</Text>}
-          {kind === "income" && !!source && <View className="gap-2"><Label>Receita prevista neste mês (R$)</Label><Input keyboardType="decimal-pad" value={expectedAmount} onChangeText={setExpectedAmount} /><Button variant="outline" disabled={busy || sourceTotal === null || !!sourceTotalError} onPress={saveExpected}>Salvar previsão deste mês</Button><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">Use esta opção se o valor esperado mudar neste mês. Ela não registra recebimento nem altera os outros meses.</Text></View>}
+          {kind === "income" && !!source && <View className="gap-2"><Label>Receita prevista neste mês (R$)</Label><Input keyboardType="decimal-pad" value={expectedAmount} onChangeText={setExpectedAmount} /><Button variant="outline" disabled={busy || sourceTotal === null || !!sourceTotalError} onPress={() => void saveExpected()}>Salvar previsão deste mês</Button><Button variant="outline" disabled={busy || sourceTotal === null || !!sourceTotalError} onPress={cancelForecast}>Cancelar previsão deste mês</Button><Text className="text-xs text-mutedForeground dark:text-mutedForegroundDark">Use esta opção se o valor esperado mudar neste mês. Ela não registra recebimento nem altera os outros meses.</Text></View>}
           <View><Label>Data efetiva (AAAA-MM-DD)</Label><Input value={date} onChangeText={setDate} placeholder="2026-11-27" /></View>
           <View><Label>Valor {kind === "income" ? "recebido" : "pago"} (R$)</Label><Input keyboardType="decimal-pad" value={amount} onChangeText={setAmount} placeholder="Ex.: 150,00" /><Text className="mt-1 text-xs text-mutedForeground dark:text-mutedForegroundDark">{kind === "income" ? "Informe quanto realmente entrou na conta; pode ser diferente do previsto ou um recebimento parcial." : "Informe quanto realmente saiu da conta; pagamentos parciais também podem ser registrados."}</Text></View>
           <View><Label>Observação (opcional)</Label><Input maxLength={500} value={note} onChangeText={setNote} /></View>

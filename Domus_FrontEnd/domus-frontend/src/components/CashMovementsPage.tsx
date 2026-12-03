@@ -35,7 +35,7 @@ export function CashMovementsPage() {
   const [amount, setAmount] = useState(() => initialParams.current.get("amount") ?? "");
   const [note, setNote] = useState("");
   const [expectedAmount, setExpectedAmount] = useState("");
-  const expectedKey = useRef(newRequestKey());
+  const expectedKeys = useRef(new Map<string, string>());
   const [sourceCheck, setSourceCheck] = useState<{ key: string; total: string | null; error: string | null } | null>(null);
   const requestKey = useRef(newRequestKey());
   const reverseKeys = useRef<Record<number, string>>({});
@@ -85,13 +85,23 @@ export function CashMovementsPage() {
     } catch (error) { await load(); setMessage(`Não foi possível registrar: ${errorMessage(error)}. Se a conexão falhou, confira o histórico antes de tentar novamente.`); }
     finally { setBusy(false); }
   };
-  const saveExpected = async () => {
-    const value = normalizeMoney(expectedAmount);
+  const saveExpected = async (cancel = false) => {
+    const value = cancel ? "0" : normalizeMoney(expectedAmount);
     if (!source || sourceTotal === null || value === null || Number(value) <= 0) { setMessage("Informe um valor previsto positivo com até duas casas decimais."); return; }
     setBusy(true); setMessage("");
-    try { await cashMovementService.setIncomeExpected(Number(source), month, value, expectedKey.current); expectedKey.current = newRequestKey(); if (await load()) setMessage("Previsão alterada somente para este mês."); }
+    const operation = `${source}:${month}:${Number(value)}`;
+    const key = expectedKeys.current.get(operation) ?? newRequestKey();
+    expectedKeys.current.set(operation, key);
+    try {
+      await cashMovementService.setIncomeExpected(Number(source), month, value, key);
+      expectedKeys.current.delete(operation);
+      if (await load()) setMessage(cancel ? "Previsão cancelada para este mês." : "Previsão alterada somente para este mês.");
+    }
     catch (error) { await load(); setMessage(`Não foi possível alterar a previsão: ${errorMessage(error)}.`); }
     finally { setBusy(false); }
+  };
+  const cancelForecast = () => {
+    if (window.confirm("Cancelar previsão deste mês? A receita sai da previsão deste mês. Os recebimentos e estornos continuam no histórico.")) void saveExpected(true);
   };
   const reverse = async (item: CashMovement) => {
     if (!window.confirm("Estornar esta movimentação? O saldo será corrigido e o histórico preservado.")) return;
@@ -121,7 +131,7 @@ export function CashMovementsPage() {
           <div><Label>{kind === "income" ? "Receita" : kind === "expense" ? "Despesa" : "Cartão"}</Label><Select value={source} onValueChange={value => { setSource(value); if (kind === "expense") { const planned = costs.find(item => String(item.id) === value)?.plannedAccountId; if (planned) setAccount(String(planned)); } }}><SelectTrigger><SelectValue placeholder="Escolha um lançamento" /></SelectTrigger><SelectContent>{options.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select>{options.length === 0 && <p className="text-sm">Nenhuma opção cadastrada.</p>}</div>
           <div><Label htmlFor="cash-month">{kind === "statement" ? "Mês de fechamento da fatura" : "Mês de referência"}</Label><Input id="cash-month" type="month" value={month} onChange={e => setMonth(e.target.value)} required /></div>
           {source && <p className="text-sm md:col-span-2">{sourceTotalError ? `Não foi possível consultar: ${sourceTotalError}` : sourceTotal === null ? "Consultando total já registrado..." : `Total já registrado nesta referência: ${money(sourceTotal)}`}</p>}
-          {kind === "income" && source && <div className="md:col-span-2 space-y-2"><Label htmlFor="income-month-expected">Receita prevista neste mês (R$)</Label><div className="flex flex-wrap gap-2"><Input id="income-month-expected" className="max-w-xs" inputMode="decimal" value={expectedAmount} onChange={event => setExpectedAmount(event.target.value)} /><Button type="button" variant="outline" disabled={busy || sourceTotal === null || !!sourceTotalError} onClick={() => void saveExpected()}>Salvar previsão deste mês</Button></div><p className="text-xs">Use esta opção se o valor esperado mudar neste mês. Ela não registra recebimento nem altera os outros meses.</p></div>}
+          {kind === "income" && source && <div className="md:col-span-2 space-y-2"><Label htmlFor="income-month-expected">Receita prevista neste mês (R$)</Label><div className="flex flex-wrap gap-2"><Input id="income-month-expected" className="max-w-xs" inputMode="decimal" value={expectedAmount} onChange={event => setExpectedAmount(event.target.value)} /><Button type="button" variant="outline" disabled={busy || sourceTotal === null || !!sourceTotalError} onClick={() => void saveExpected()}>Salvar previsão deste mês</Button><Button type="button" variant="outline" disabled={busy || sourceTotal === null || !!sourceTotalError} onClick={cancelForecast}>Cancelar previsão deste mês</Button></div><p className="text-xs">Use esta opção se o valor esperado mudar neste mês. Ela não registra recebimento nem altera os outros meses.</p></div>}
           <div><Label htmlFor="cash-date">Data em que o dinheiro {kind === "income" ? "entrou" : "saiu"}</Label><Input id="cash-date" type="date" max={today()} value={date} onChange={e => setDate(e.target.value)} required /></div>
           <div><Label htmlFor="cash-amount">Valor {kind === "income" ? "recebido" : "pago"} (R$)</Label><Input id="cash-amount" inputMode="decimal" placeholder="Ex.: 150,00" value={amount} onChange={e => setAmount(e.target.value)} aria-describedby="cash-amount-help" required /><p id="cash-amount-help" className="mt-1 text-xs text-muted-foreground">{kind === "income" ? "Informe quanto realmente entrou na conta; pode ser diferente do previsto ou um recebimento parcial." : "Informe quanto realmente saiu da conta; pagamentos parciais também podem ser registrados."}</p></div>
           <div className="md:col-span-2"><Label htmlFor="cash-note">Observação (opcional)</Label><Input id="cash-note" maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></div>

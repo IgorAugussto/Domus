@@ -45,7 +45,9 @@ export function plannedFromSnapshot(snapshot: CapturedFinancialSnapshotV1, endDa
   for (const row of snapshot.sources.incomeOverrides) {
     const id = text(row, 'incomeId'), month = text(row, 'month');
     monthIndex(month);
-    overrides.set(`${id}:${month}`, amount(row.value));
+    const value = typeof row.value === 'string' ? parseCentavos(row.value) : null;
+    if (value === null || value < 0) throw new Error('Valor previsto inválido.');
+    overrides.set(`${id}:${month}`, value);
   }
   for (const row of snapshot.sources.incomes) {
     try {
@@ -55,13 +57,17 @@ export function plannedFromSnapshot(snapshot: CapturedFinancialSnapshotV1, endDa
       if (row.recurring !== true && row.recurring !== false) throw new Error('Recorrência de receita desconhecida.');
       if (recurring && row.frequency !== 'Monthly') throw new Error('Frequência de receita não suportada.');
       const standard = amount(row.value);
+      let hasForecast = false;
       for (let month = first; month <= last; month++) {
         if (month < start.index || (end !== null && month > end) || (!recurring && month !== start.index)) continue;
         const sourceMonth = monthAt(month);
+        const expected = overrides.get(`${id}:${sourceMonth}`) ?? standard;
+        if (expected === 0) continue;
+        hasForecast = true;
         items.push({ id:`income:${id}:${sourceMonth}`,kind:'income_expected',sourceId:id,sourceMonth,
-          date:monthDate(month,start.day),accountId:null,amount:overrides.get(`${id}:${sourceMonth}`) ?? standard });
+          date:monthDate(month,start.day),accountId:null,amount:expected });
       }
-      warnings.add('A data da receita usa o dia cadastrado como estimativa; a conta de recebimento não está definida.');
+      if (hasForecast) warnings.add('A data da receita usa o dia cadastrado como estimativa; a conta de recebimento não está definida.');
     } catch { warnings.add('Há receitas com dados incompletos ou frequência ainda não suportada.'); }
   }
   for (const row of snapshot.sources.expenses) {
